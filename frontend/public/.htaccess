@@ -1,0 +1,89 @@
+# =============================================================================
+#  public_html/.htaccess — React SPA (copied from frontend/public into dist/)
+#
+#  IMPORTANT (cPanel): MultiPHP Manager may add a block like
+#     # php -- BEGIN cPanel-generated handler, do not edit
+#     ...
+#     # php -- END cPanel-generated handler, do not edit
+#  to public_html/.htaccess. If it is there, keep it at the TOP when you upload this file.
+# =============================================================================
+
+Options -Indexes -MultiViews
+DirectoryIndex index.html
+AddDefaultCharset utf-8
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # 1. Force HTTPS (except local dev). 308 keeps the method.
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=308,L]
+
+    # 2. Block dotfiles (allow ACME challenges for AutoSSL / Let's Encrypt).
+    RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
+    # 3. API and uploads are handled by their own folders and .htaccess files.
+    RewriteRule ^(api|uploads)(/|$) - [L]
+
+    # 4. Serve real files / folders as they are.
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # 5. A missing hashed asset is a real 404 (never answer a .js request with HTML).
+    RewriteRule ^assets/ - [R=404,L]
+
+    # 6. Every other route (/dashboard, /pos, /r/{token}, /verify/{no}, /super-admin ...) → SPA.
+    RewriteRule ^ index.html [L]
+</IfModule>
+
+# Never serve source or config files, even if they are uploaded by mistake.
+<FilesMatch "(?i)\.(sql|md|log|ini|env|bak|sh|map|lock|example)$|^(package(-lock)?\.json|composer\.(json|lock)|vite\.config\.js)$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_mime.c>
+    AddType application/manifest+json .webmanifest
+    AddType text/javascript .js .mjs
+    AddType image/svg+xml .svg
+    AddType font/woff2 .woff2
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" "expr=%{HTTPS} == 'on'"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Cross-Origin-Opener-Policy "same-origin"
+
+    # Strict CSP: no inline scripts, no third-party scripts. The API is same-origin (/api).
+    # blob:/data: images are for barcode SVGs, camera frames and the logo crop preview.
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+
+    # Camera / WebUSB / Web Serial are allowed only on documents loaded under /pos.
+    # (The back office opens the POS with a full page load so this header applies; see ADR C10.)
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=()"
+    <If "%{THE_REQUEST} =~ m#^[A-Z]+ /pos(/|\?|\s)#">
+        Header always set Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=(), usb=(self), serial=(self)"
+    </If>
+
+    # Caching: HTML, service worker and manifest are always revalidated (safe PWA updates);
+    # hashed build assets are immutable.
+    <FilesMatch "\.(html)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+    <FilesMatch "^(sw\.js|registerSW\.js|manifest\.webmanifest)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+    <If "%{REQUEST_URI} =~ m#^/assets/#">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </If>
+
+    Header always unset X-Powered-By
+</IfModule>
+
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml
+</IfModule>

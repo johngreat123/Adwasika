@@ -1,0 +1,38 @@
+# =============================================================================
+#  public_html/uploads/.htaccess — PUBLIC images only (shop logos, product images)
+#  Layout: /uploads/{shop_id}/logos/*.webp, /uploads/{shop_id}/products/*.webp
+#  Files are re-encoded by GD and given random names by Uploader.php.
+#  Private files (expense receipts, exports, supplier docs) NEVER live here.
+# =============================================================================
+
+Options -Indexes -ExecCGI -Includes -MultiViews
+
+# Strip every script handler. cPanel's MultiPHP handler is removed here as well.
+RemoveHandler .php .php3 .php4 .php5 .php7 .php8 .phtml .phar .pl .py .cgi .sh .shtml .asp .aspx .jsp
+RemoveType    .php .php3 .php4 .php5 .php7 .php8 .phtml .phar .pl .py .cgi .sh .shtml .asp .aspx .jsp
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag engine off
+</IfModule>
+
+# Deny by default; allow only image files with safe, generated names.
+Require all denied
+<FilesMatch "^[A-Za-z0-9_-]+\.(?i:jpe?g|png|webp)$">
+    Require all granted
+</FilesMatch>
+
+<IfModule mod_mime.c>
+    AddType image/webp .webp
+    AddType image/jpeg .jpg .jpeg
+    AddType image/png  .png
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Content-Security-Policy "default-src 'none'; img-src 'self'; sandbox"
+    Header always set Cross-Origin-Resource-Policy "same-origin"
+    # Names are random and never reused, so images can be cached for a long time.
+    Header set Cache-Control "public, max-age=2592000, immutable"
+</IfModule>

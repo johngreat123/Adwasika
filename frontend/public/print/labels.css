@@ -1,0 +1,12 @@
+/* Shelf labels (Inventory → Print labels). Static file so the strict CSP (style-src 'self') allows it. */
+@page { margin: 0; }
+body { margin: 0; font-family: Arial, sans-serif; }
+body.a4 { margin: 8mm; }
+.wrap { display: flex; flex-wrap: wrap; }
+.l { box-sizing: border-box; padding: 1.5mm 2mm; overflow: hidden; page-break-inside: avoid; break-inside: avoid; text-align: center; width: 50mm; height: 30mm; }
+.s-40x25 .l { width: 40mm; height: 25mm; }
+.s-a4_3x8 .l { width: 70mm; height: 37mm; }
+.s-a4_4x10 .l { width: 52mm; height: 29.7mm; }
+.n { font-size: 9pt; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p { font-size: 11pt; font-weight: bold; }
+svg { height: 55%; width: 100%; }

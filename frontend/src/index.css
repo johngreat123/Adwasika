@@ -1,0 +1,15 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html { font-family: theme('fontFamily.sans'); }
+body { @apply bg-surface; }
+:focus-visible { outline: none; }
+
+/* Receipt printing: only the receipt is printed, at its own width. */
+@media print {
+  body.printing-receipt * { visibility: hidden !important; }
+  body.printing-receipt #receipt-print, body.printing-receipt #receipt-print * { visibility: visible !important; }
+  body.printing-receipt #receipt-print { position: absolute; left: 0; top: 0; margin: 0; padding: 0 2mm; }
+  @page { margin: 0; }
+}

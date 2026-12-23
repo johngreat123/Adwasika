@@ -1,0 +1,33 @@
+# Secrets & runtime data
+backend/pos_app/config/config.php
+backend/pos_app/config/*.crt
+backend/pos_app/config/*.pem
+backend/pos_app/storage/logs/*
+backend/pos_app/storage/private/*
+backend/pos_app/storage/exports/*
+backend/pos_app/storage/backups/*
+backend/pos_app/storage/cache/*
+!backend/pos_app/storage/**/.gitkeep
+backend/public_html/uploads/*
+!backend/public_html/uploads/.htaccess
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+frontend/.env.*.local
+frontend/coverage/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+
+# Kept off GitHub at the owner's request: database schema/seed and design mockups
+database/
+*.jpg
+*.jpeg
+*.png
+!frontend/public/**/*.png

@@ -1,0 +1,12 @@
+# =============================================================================
+#  Repository root .htaccess — LOCAL XAMPP ONLY (http://localhost/pos/...).
+#  Not deployed. In production only frontend/dist/* + backend/public_html/* go into public_html.
+# =============================================================================
+Options -Indexes
+
+# Never serve specs, dumps, notes or config templates from the working copy.
+<FilesMatch "(?i)\.(sql|md|txt|log|example|env|lock)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+</FilesMatch>

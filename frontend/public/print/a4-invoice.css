@@ -1,0 +1,23 @@
+/* A4 tax invoice (components/InvoiceA4.js). Static file so the strict CSP (style-src 'self') allows it. */
+@page { size: A4; margin: 14mm; }
+body { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 12px; margin: 0; }
+.top { display: flex; justify-content: space-between; border-bottom: 3px solid #1B7A3A; padding-bottom: 10px; }
+h1 { margin: 0; font-size: 22px; color: #1B7A3A; }
+h2 { margin: 0; font-size: 18px; letter-spacing: 1px; }
+.muted { color: #666; font-size: 11px; }
+.r { text-align: right; }
+.meta { display: flex; justify-content: space-between; margin: 14px 0; gap: 20px; }
+.box { border: 1px solid #ddd; border-radius: 6px; padding: 8px 10px; min-width: 220px; }
+table { width: 100%; border-collapse: collapse; }
+table.items th { background: #1B7A3A; color: #fff; text-align: left; padding: 6px; font-size: 11px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+table.items td { border-bottom: 1px solid #eee; padding: 6px; vertical-align: top; }
+table.items th.r, table.items td.r { text-align: right; }
+.sum { display: flex; justify-content: space-between; margin-top: 14px; gap: 20px; }
+.sum table { width: 320px; }
+.sum table td { padding: 3px 6px; }
+.total td { font-size: 15px; font-weight: bold; border-top: 2px solid #111; }
+.qr { width: 110px; height: 110px; }
+.stamp { color: #b91c1c; font-weight: bold; font-size: 14px; }
+.foot { margin-top: 30px; border-top: 1px solid #ddd; padding-top: 8px; }
+.sign { margin-top: 40px; display: flex; justify-content: space-between; }
+.sign div { border-top: 1px solid #333; width: 40%; padding-top: 4px; text-align: center; }

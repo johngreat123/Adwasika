@@ -1,0 +1,16 @@
+# =============================================================================
+#  pos_app/.htaccess — application code, config, storage, cron.
+#  In production this folder sits OUTSIDE public_html (/home/USER/pos_app), so it
+#  is never reachable over HTTP. This file is the fallback for hosts where that is
+#  impossible, and for local XAMPP where the repo sits under htdocs.
+# =============================================================================
+
+Options -Indexes
+
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

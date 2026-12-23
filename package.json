@@ -1,0 +1,13 @@
+{
+    "name": "saas-pos-ghana-workspace",
+    "private": true,
+    "description": "Shortcuts so commands work from the project root. The React app lives in ./frontend.",
+    "scripts": {
+        "dev": "npm --prefix frontend run dev",
+        "build": "npm --prefix frontend run build",
+        "preview": "npm --prefix frontend run preview",
+        "install:frontend": "npm --prefix frontend install",
+        "db:reset": "C:/xampp/php/php.exe backend/pos_app/tools/reset_db.php",
+        "db:demo": "C:/xampp/php/php.exe backend/pos_app/tools/reset_db.php --demo"
+    }
+}

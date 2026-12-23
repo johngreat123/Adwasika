@@ -1,0 +1,9 @@
+# Logs, private files, exports and backups. Never web-accessible (second line of defence).
+Options -Indexes
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

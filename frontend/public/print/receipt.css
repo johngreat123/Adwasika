@@ -1,0 +1,75 @@
+/*
+ * Thermal receipt (components/ReceiptPrint.js) for Epson TM-T20/T82/T88 and other ESC/POS
+ * printers driven through their Windows/Android driver, plus 58 mm mobile printers.
+ *
+ * Printable width: 80 mm paper → 72 mm (576 dots @ 203 dpi); 58 mm paper → 48 mm.
+ * Static file so the strict CSP (style-src 'self') allows it.
+ *
+ * Printer driver settings that matter (Epson: Printing Preferences):
+ *   Paper size "Roll Paper 80 x 297 mm" (or 58 x 297), "Paper Reduction: Bottom margin", Cut at end of document.
+ * Browser print dialog: Margins "None", Scale "100" / "Default", Headers and footers OFF.
+ */
+@page { margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #fff; }
+body {
+  color: #000;
+  font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+  font-size: 12px;
+  line-height: 1.32;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+  font-variant-numeric: tabular-nums;
+}
+.rc { width: 72mm; padding: 2mm 1mm 4mm; margin: 0 auto; }
+body.p58 .rc { width: 48mm; padding: 1mm 0.5mm 3mm; }
+body.p58 { font-size: 10.5px; }
+
+.c { text-align: center; }
+.r { text-align: right; }
+.b { font-weight: 700; }
+.small { font-size: 0.86em; }
+.muted { color: #222; }
+
+.logo { display: block; margin: 0 auto 1.5mm; max-width: 40mm; max-height: 18mm; object-fit: contain; }
+.shop { font-size: 1.35em; font-weight: 800; text-transform: uppercase; letter-spacing: 0.3px; margin: 0; }
+.hdr p { margin: 0.3mm 0; }
+
+.title { margin: 2mm 0 1.5mm; padding: 1mm 0; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000;
+  text-align: center; font-weight: 800; letter-spacing: 1.5px; font-size: 1.08em; }
+.flag { margin: 1mm 0; padding: 0.8mm; border: 1.5px dashed #000; text-align: center; font-weight: 800; }
+
+.hr { border: 0; border-top: 1px dashed #000; margin: 1.6mm 0; }
+.hr2 { border: 0; border-top: 1.5px solid #000; margin: 1.6mm 0; }
+
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+td { padding: 0.25mm 0; vertical-align: top; overflow-wrap: anywhere; }
+td.k { width: 38%; }
+td.v { text-align: right; }
+
+/* Items: name on its own line, then "qty × price ........ amount" so nothing wraps into the price column. */
+.items .head td { font-weight: 700; border-bottom: 1px solid #000; padding-bottom: 0.6mm; font-size: 0.9em; }
+.items .name td { padding-top: 1mm; font-weight: 700; }
+.items .calc td { padding-bottom: 0.4mm; }
+.items .calc td.q { width: 62%; }
+.items .disc td { font-size: 0.88em; }
+.items .sku { font-weight: 400; font-size: 0.85em; }
+
+.tot td { padding: 0.35mm 0; }
+.tot td.k { width: 64%; }
+body.p58 .tot td.k { width: 60%; }
+.tot .grand td { font-size: 1.32em; font-weight: 800; padding: 1.2mm 0; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; }
+.tot .tax td { font-size: 0.88em; }
+.tot .change td { font-size: 1.12em; font-weight: 800; }
+
+.qr { display: block; margin: 2mm auto 1mm; width: 26mm; height: 26mm; image-rendering: pixelated; }
+body.p58 .qr { width: 22mm; height: 22mm; }
+.code { font-family: "Courier New", monospace; font-weight: 700; letter-spacing: 1px; }
+.foot { margin-top: 2mm; }
+.foot p { margin: 0.6mm 0; }
+.cut { height: 6mm; } /* feed past the tear bar before the cutter */
+
+@media screen {
+  body { background: #e5e7eb; padding: 16px 0; }
+  .rc { background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.2); }
+}

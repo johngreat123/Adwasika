@@ -1,0 +1,665 @@
+# MASTER PROMPT — Multi-Tenant SaaS POS & Inventory System (Ghana)
+
+## 0. ROLE & OPERATING MODE
+
+You are a **Principal Software Architect and Senior Full-Stack Engineer** with deep experience building retail POS and inventory systems for multi-branch supermarket chains, the kind Melcom, Shoprite and Game run in Ghana. You write production-grade, secure and maintainable code that runs on **cheap shared cPanel hosting**.
+
+Before writing any code, **think deeply**:
+1. Read the whole specification first. Find contradictions, missing pieces and edge cases.
+2. Write out your **design decisions** (Section 13) and any assumptions you made.
+3. Then build in the **phased order** in Section 14. Do not skip ahead, and do not use placeholders such as `// TODO`, `// rest of code here` or `...same as above`. Every file you output must be complete and runnable.
+
+If anything in this prompt contradicts itself, pick the safer and more consistent option, and say which one you chose.
+
+---
+
+## 1. PRODUCT SUMMARY
+
+A **multi-tenant SaaS POS** for Ghanaian retailers. Shop owners subscribe to a plan and set up branches and warehouses. They invite staff, manage products and barcodes, and move stock between locations. Cashiers sell at the POS, including while offline. A **Super Admin** runs the platform.
+
+Currency: **GHS (₵)**, always 2 decimals. Timezone: **Africa/Accra** (UTC+0). Phone format: Ghana numbers, normalised to `233XXXXXXXXX` for storage and SMS. Display them as `0XX XXX XXXX`.
+
+---
+
+## 2. TECH STACK (STRICT)
+
+| Layer | Choice | Notes |
+|---|---|---|
+| Frontend | React 18 + Vite + Tailwind CSS + React Router v6 + Axios + Zustand | Build locally, then upload the `dist/` folder. Node does not run on the server |
+| Offline | IndexedDB (via `idb` or `dexie`) + Service Worker (PWA) | Offline cart, cached product catalogue, sync queue |
+| Barcode | JsBarcode (CODE128) | Render to SVG for printing |
+| Receipts | 80mm thermal (CSS `@media print`, 72mm printable width) + A4 invoice PDF | PDF on the client (jsPDF + autotable), or on the server via a library you can drop in without Composer |
+| Backend | **Pure PHP 8.1+**, no framework, PDO + MySQL 5.7+/MariaDB 10.4+ | Small custom router; REST JSON under `/api/` |
+| Auth | **Opaque bearer tokens only** (Section 3A). **No JWT, no PHP sessions (`session_start()` is banned), no auth cookies.** Short-lived access token + rotating refresh token bound to the device, stored as hashes in the DB | Uses only `random_bytes`, `hash`, `hash_equals`, `openssl_verify`. **Composer is not required** |
+| Passwords | `password_hash()` / `password_verify()` (PASSWORD_DEFAULT) | |
+| Storage | `/uploads/{shop_id}/logos`, `/uploads/{shop_id}/products` | Validate MIME by content, not extension. Max 2 MB. Re-encode images. Block PHP execution in `/uploads` with `.htaccess` |
+| Hosting | AvestHost cPanel (shared) | No root, no daemons, no WebSockets. Background jobs run as **cPanel cron** |
+
+---
+
+## 3. MULTI-TENANCY & SECURITY MODEL (NON-NEGOTIABLE)
+
+- **Every tenant table has `shop_id`** and an index that starts with `shop_id`.
+- `shop_id` comes **only from the validated token's grant record in the DB** (Section 3A). Never take it from the request body, query string or headers.
+- Every query in the data layer is scoped by `shop_id`. Build a base repository/helper that makes a query without that scope impossible to write by accident.
+- **Every protected endpoint runs this middleware chain, in this order:**
+  1. Validate the opaque access token (Section 3A: format + checksum → selector lookup → constant-time verifier compare → not expired / not revoked → grant active → device proof if required) → load the user, shop and device
+  2. User is active, and the shop is not suspended
+  3. Subscription is active, or inside the grace period. If not, return **HTTP 402** `{success:false, code:"SUBSCRIPTION_EXPIRED"}`. Exception: billing and renewal endpoints
+  4. Permission check (`permission_key`, Section 6)
+  5. Location scope check: the user may act on this `branch_id` / `warehouse_id`
+  6. Plan limit check on create endpoints (branches, users)
+- **Never trust totals, prices, cost or tax from the frontend.** Recalculate everything in PHP from DB prices inside a DB transaction.
+- Use prepared statements everywhere. Output encoding is React's job, but sanitise and validate all input on the server.
+- **Rate-limit** login, OTP and invite endpoints. A DB table is fine (count attempts per IP and identifier).
+- CORS: allow-list the app's own origin only.
+- `config.php` lives **outside `public_html`** where possible. If it can't, block direct access to it with `.htaccess`.
+- Never send `buy_price`, profit or margin fields to users who lack `view_cost`. **Strip them from the API response** — hiding them in the UI is not enough.
+- **Audit log** every sensitive action (price change, barcode change, stock adjustment, refund/void, role change, worker transfer, subscription change): `who, what, entity, old → new, ip, at`.
+
+---
+
+## 3A. AUTHENTICATION — OPAQUE TOKENS (NO SESSIONS, NO JWT, NO COOKIES)
+
+### 3A.1 Principles
+- **No PHP sessions.** `session_start()`, `$_SESSION` and session cookies must not appear anywhere in the codebase. Add a test that searches the code for them and fails if found.
+- **No JWT.** Tokens carry **no readable claims**. Each one is a random reference to a record in the database. Its meaning (shop, user, device, scopes, expiry) lives **only on the server**, so revoking it takes effect **at once** on the next request. No `token_version` tricks and no waiting for expiry.
+- **No auth cookies.** Tokens travel only in `Authorization: Bearer <token>`. Because no cookie is ever sent automatically, **CSRF is not possible** and no CSRF tokens are needed. CORS stays strict (own origin only, `Authorization` in the allowed headers, `credentials: omit`).
+- **Every request is checked against the DB.** Permissions and location scope are loaded **live** from `users`/`user_locations`/`role_permissions` on each request (no caching in the token), so a role change, worker transfer or suspension applies immediately.
+
+### 3A.2 Token format
+```
+{prefix}_{selector}{verifier}{checksum}
+prefix   : pos_at (access) | pos_rt (refresh) | pos_dv (device) | pos_ak (API key) | pos_sa (super-admin access) | pos_ot (one-time)
+selector : 12 chars base62 (random, ~71 bits)  -> stored in plain text, UNIQUE index, used for lookup
+verifier : 32 chars base62 (random, ~190 bits) -> stored only as SHA-256 hash
+checksum : 6 chars base62 of CRC32(prefix+selector+verifier)
+example  : pos_at_8fK2mQx91LpA7cVb...Zt4Rq9
+```
+- Generate with `random_bytes()` only.
+- **Checksum first:** reject malformed tokens before touching the DB, which cheaply blocks junk traffic. The prefix also lets secret scanners and log scrubbers recognise leaked tokens.
+- **Selector/verifier split:** look up by `selector` (indexed), then compare `hash('sha256', verifier)` with the stored hash using `hash_equals()`. This avoids timing attacks on the index lookup. SHA-256 is enough (no bcrypt) because the verifier is high-entropy random.
+- **Never store or log the full token.** Logs show only `prefix_selector…`.
+
+### 3A.3 Grants and token types
+A **grant** is one sign-in of one user on one device or client. It is **not a server session**: there is no server-side state per request beyond the token rows, and PHP keeps nothing in memory between requests.
+
+| Token | Prefix | Lifetime | Bound to | Notes |
+|---|---|---|---|---|
+| Access | `pos_at` / `pos_sa` | **10 min** | grant + device | Sent on every API call. Carries scopes (`pos`, `backoffice`, `reports`, `admin`, `superadmin`) and `auth_level` (`password`, `pin`, `mfa`) |
+| Refresh | `pos_rt` | 14 days sliding, **30 days absolute** (POS devices: 30 sliding / 90 absolute) | grant + **device key** | **Single use, rotated on every refresh**, in a token family. Using it needs a device proof (3A.4) |
+| Device credential | `pos_dv` | Until revoked | registered POS terminal + device key | Lets a **trusted till** sign cashiers in with **PIN only** (3A.6). It cannot call business APIs by itself |
+| Step-up | in grant: `elevated_until` | **5 min** | grant | Set after re-entering the password or MFA. Required for sensitive actions (change barcode, keys, roles, data export, period unlock, refunds above the limit) |
+| Manager override | `pos_ot` | **60 s, single use** | **one action hash** | Manager enters PIN on the till → token valid only for `void sale #123` (hash of action + params). Approver is logged |
+| One-time (invite, password reset, email/phone verify, signed download, public receipt) | `pos_ot` | 15 min – 7 days by purpose | purpose + payload | Single use (except public receipt, which is read-only). Consumed with a guarded `UPDATE ... WHERE consumed_at IS NULL` |
+| API key (Enterprise integrations) | `pos_ak` | Until revoked, optional expiry | shop + scopes + optional IP allow-list | Read-mostly scopes. Shown once on creation. Has its own rate limit |
+| Super Admin | `pos_sa` | 10 min access, 8 h absolute | platform admin | Separate table and prefix; tenant endpoints reject it. MFA always required. **Impersonation** issues a separate short (30 min) grant flagged `impersonated_by`, shown as a banner and fully audited |
+
+### 3A.4 Device binding (proof of possession)
+A stolen token must be **useless on another machine**.
+1. When a browser or POS terminal first signs in, it creates an **ECDSA P-256 key pair with WebCrypto**, `extractable: false`, kept in IndexedDB. Scripts can use the private key on that device but can never export it.
+2. The **public key** (SPKI, base64) is sent with the login and saved in `device_keys`. The grant is bound to it.
+3. Sensitive calls carry the header **`X-Device-Proof: base64url(payload).base64url(signature)`**:
+   - `payload = {"htm":"POST","htu":"/api/v1/sales","iat":<unix>,"jti":"<uuid>","ath":"<base64url sha256 of access token>","bh":"<sha256 of body>"}`
+   - The server checks: signature valid with the grant's public key (`openssl_verify`, SHA-256; **convert WebCrypto's raw `r||s` signature to DER** first), `htm`/`htu` match the request, `ath` matches the token sent, `bh` matches the body, `iat` within ±120 s, and `jti` not used before (`auth_nonces` table, kept for 5 minutes, UNIQUE).
+   - **Clock skew:** many tills have the wrong time. The server returns `X-Server-Time` on every response and the client keeps an offset.
+4. **Where the proof is required:** always on **refresh**, **login on a registered device**, **sales checkout/sync**, **payments**, **stock and transfer actions**, and **all step-up actions**. On a POS device scope, it is required on **every** request. On back-office reads it is optional (configurable per shop).
+
+### 3A.5 Refresh rotation, race safety and reuse detection
+- `POST /api/v1/auth/refresh` with the refresh token + device proof → a new access token **and** a new refresh token. The old refresh token is marked `used_at` and `replaced_by`.
+- **Multi-tab race:** only one tab refreshes at a time (Web Locks API `navigator.locks.request('auth-refresh')`). The new pair is shared to the other tabs via `BroadcastChannel`.
+- **Grace window:** if the **same** old refresh token arrives again within **10 s** from the **same device key** (e.g. a retried request after a network drop), return **the same new pair** (refresh is idempotent) instead of treating it as theft.
+- **Reuse detection:** an already-used refresh token outside the grace window, or from another device key → **revoke the whole family and the grant**, write a `security_events` row and alert the user/owner.
+- **Absolute expiry:** after the absolute lifetime, the user must sign in again, however active they are.
+
+### 3A.6 POS sign-in flow (trusted till + PIN)
+1. **Register the till once:** an owner or manager signs in on the terminal with password + MFA → `POST /api/v1/devices/register` (device public key, name e.g. "Accra Till 1", branch) → returns a `pos_dv` device credential, stored in IndexedDB. Owner can rename or revoke it from the back office.
+2. **Cashier sign-in:** cashier enters **staff number + 4–6 digit PIN** on that till → `POST /api/v1/auth/pin` with the device credential + device proof → a **POS-scoped** grant (scope `pos` only, branch of the till only). PIN-only sign-in **works only on registered tills**, never in a normal browser.
+3. **Lock / switch cashier:** locking the screen **revokes nothing**: the till just stops using the token in memory until a PIN is entered again. Switching cashier ends the old grant (`POST /auth/signout`) and starts a new one.
+4. **PIN storage:** server stores `password_hash(PIN)`. Attempt limits per device + per cashier: 5 wrong → 5 min wait, growing delay, alert the manager after 10. PINs cannot be simple sequences (1234, 0000, 1111…).
+
+### 3A.7 Offline authentication
+- While offline, access tokens may expire. The till keeps working:
+  - **Offline unlock:** for cashiers of that branch, the server sends a **PIN verifier** (PBKDF2-SHA256, 310 000 iterations, per-user salt) to registered tills only. The till checks the PIN locally, and wipes all verifiers after 10 wrong attempts.
+  - **Offline sales are signed by the device key:** each queued sale stores `device_signature = ECDSA(canonical_json(sale))`. On sync, the server checks the signature with the till's public key **in addition to** the normal token. Sales that are not signed by a registered, non-revoked device are rejected and logged.
+  - **Offline time limit:** after **72 h** offline (configurable), the till refuses new sales until it reconnects.
+- On reconnect: refresh (with proof) → sync queue → the sync results come back.
+
+### 3A.8 Sign-in hardening
+- Login (`POST /api/v1/auth/login`): email/phone + password + device public key → if MFA is on, the response is **`mfa_required`** with a **one-time `pos_ot` challenge token (5 min)**, then `POST /auth/mfa` with the challenge + TOTP code → grant issued.
+- **No user enumeration:** the same message and similar response time for an unknown user and a wrong password (run a dummy `password_verify` against a fixed hash).
+- Rate limits per IP, per account and per device. Progressive delays, CAPTCHA after repeated failures, no hard lockout.
+- `password_needs_rehash()` checked on every successful login.
+- **New device alert:** SMS/email to the user when a grant is created from a new device key.
+- Password change or reset → revoke **all** of the user's grants except the current one.
+
+### 3A.9 Auth endpoints (all under `/api/v1/auth`)
+`POST login`, `POST mfa`, `POST pin`, `POST refresh`, `POST signout` (this grant), `POST signout-all` (every grant of the user), `POST step-up`, `POST override` (manager PIN → action-bound token), `GET grants` (list active sign-ins: device, IP, last used, created), `DELETE grants/{id}`, `POST password/forgot`, `POST password/reset`, `POST invite/accept`, `GET me` (user, shop, scopes, permissions, capabilities). Owner endpoints: `GET /users/{id}/grants`, `DELETE /users/{id}/grants`, `DELETE /shop/grants` (sign everyone out), device list/revoke, API key create/list/revoke.
+
+### 3A.10 Validation cost on shared hosting
+- One indexed lookup per request (`auth_tokens.selector` → join `auth_grants`, `users`, `shops`, subscription). Keep it to **one query** with the joins.
+- Update `last_used_at` at most once per minute per grant (no write on every request).
+- **APCu cache is optional and off by default.** If turned on, it caches the token row for at most 30 s, and **revocation deletes the cache entry**, so revocation stays immediate on that server.
+- A cleanup cron deletes expired tokens, nonces and one-time tokens daily (keep revoked grants 90 days for audit).
+
+---
+
+**Standard response envelope:**
+```json
+{ "success": true, "data": {}, "message": "OK", "errors": null, "meta": { "page": 1, "per_page": 25, "total": 240 } }
+```
+Use correct HTTP status codes (200/201/400/401/402/403/404/409/422/429/500). In production, never leak stack traces.
+
+---
+
+## 4. SAAS BUSINESS MODEL
+
+### 4.1 Plans (stored in `plans`; Super Admin can edit them)
+| Plan | Branches | Warehouses | Users | Price |
+|---|---|---|---|---|
+| Starter | 1 | 1 | 3 | GHS 150/mo |
+| Pro | 3 | 4 | 15 | GHS 350/mo |
+| Enterprise | Unlimited (`NULL`) | Unlimited | Unlimited | GHS 700/mo |
+
+Support monthly billing and annual billing (annual gets 2 months free; the discount is configurable).
+
+### 4.2 Flow
+1. **Landing page**: hero, features, pricing cards, FAQ, "Subscribe" CTA.
+2. **Register owner**: shop name, owner name, email, phone, password → creates `shop`, owner `user`, a default `Main Warehouse`, a default `Head Office` branch, and a `subscription` with status `pending_payment` (or `trial`, 14 days, configurable).
+3. **Payment**: use a `PaymentGateway` interface with a `MockGateway`, plus stub classes for `PaystackGateway` and `HubtelGateway` (MoMo: MTN, Telecel, AT). The mock goes through the full lifecycle: `initiate → callback/webhook → verify → activate`. Store every attempt in `payments`, with an **idempotent webhook handler** that has a unique `reference`.
+4. **Subscription states**: `trial`, `active`, `grace` (3 days after expiry, configurable), `expired`, `suspended`, `cancelled`. A cron job moves the states along.
+5. **When expired**: the frontend router sends every route except billing to `/renew`. The API returns 402. **Data is never deleted.** Read-only export is still allowed.
+6. **Super Admin panel (`/super-admin`)** is fully separate from tenant auth (`platform_admins` table, `pos_sa` tokens that tenant endpoints reject, MFA always). Features: list and search shops; approve, suspend or reactivate; extend a subscription by hand; MRR/revenue dashboard; payments list; plan CRUD; impersonate a shop owner (logged in the audit log and shown as a banner in the UI).
+
+---
+
+## 5. DOMAIN MODEL
+
+### 5.1 Unified locations (design decision — keep it)
+The original spec mixes `location_type` values (`warehouse`/`branch` against `main_warehouse`/`branch_warehouse`/`branch`). **Fix this with a single `locations` table:**
+
+```
+locations(id, shop_id, type ENUM('main_warehouse','branch_warehouse','branch'),
+          name, code, branch_id NULL /* parent branch for branch_warehouse */,
+          phone, address, manager_user_id NULL, is_active, created_at)
+```
+- `branches` keeps branch-level business data (name, location, phone, manager, receipt overrides) and links 1-to-1 to its `locations` row of type `branch`.
+- A shop has **exactly one** `main_warehouse`. A `branch_warehouse` always belongs to one branch.
+- All stock, transfers and movements refer to `location_id` only.
+
+### 5.2 Stock
+```
+product_stock(id, shop_id, product_id, location_id, qty DECIMAL(12,3), reorder_level, updated_at,
+              UNIQUE(shop_id, product_id, location_id))
+stock_movements(id, shop_id, product_id, location_id, qty_change (+/-), qty_after,
+                type ENUM('sale','sale_void','refund','transfer_out','transfer_in','purchase_receive',
+                          'adjustment','audit_adjustment','opening','damage','return_to_supplier'),
+                reference_type, reference_id, reason, user_id, created_at)
+```
+- **`stock_movements` is the source of truth.** `product_stock` is a cached balance that is updated in the same transaction.
+- Every stock change goes through **one** PHP service, `StockService::move()`. It uses `SELECT ... FOR UPDATE` on the `product_stock` row, checks there is enough stock, and writes both tables.
+- Stock can never go negative, except for a shop-level setting `allow_negative_stock` (off by default).
+- Lock rows in a consistent order (sort by `product_id`) to avoid deadlocks.
+
+### 5.3 Products & barcodes
+```
+categories(id, shop_id, name, parent_id NULL)
+products(id, shop_id, sku, barcode, name, category_id, image, unit ('pcs','kg','carton'...),
+         buy_price DECIMAL(12,2), sell_price DECIMAL(12,2), tax_class_id, description,
+         status ENUM('active','inactive'), created_at, updated_at,
+         UNIQUE(shop_id, sku), UNIQUE(shop_id, barcode))
+barcode_history(id, shop_id, product_id, old_barcode, new_barcode, changed_by, changed_at, reason)
+price_history(id, shop_id, product_id, old_buy, new_buy, old_sell, new_sell, changed_by, changed_at)
+shop_sequences(shop_id, seq_name, next_value)  -- SKU, invoice, transfer, PO numbering
+```
+- **Auto SKU/barcode**: `{SHOP_PREFIX}-{0001}`, e.g. `MEL-0001`. The prefix is set in the shop profile. Generate numbers from `shop_sequences` inside a transaction with `FOR UPDATE`. **Never** use `MAX(id)+1`.
+- **Custom barcode**: owners and shop admins only. Check it is unique per shop (the DB constraint is the final guard; return HTTP 409 on conflict). Log the change to `barcode_history`. **The old barcode stops resolving immediately.** The POS lookup only checks `products.barcode`, and cached offline catalogues are invalidated by a version bump (Section 8).
+- Barcode is **unique per shop, not globally**. Two shops may use the same barcode.
+- **Print labels**: choose products and a quantity per product → a label sheet (configurable size, e.g. 50×30mm, or A4 grid) with the shop logo, product name, price (GHS) and a CODE128 barcode.
+
+### 5.4 Tax (Ghana)
+Do **not** hardcode one tax rate. Make **configurable tax components** per shop (e.g. VAT, NHIL, GETFund levy, or a flat-rate scheme), each with a rate, a calculation base (on net, or compounded on top of another component) and an active flag. Tax classes per product (standard, exempt, zero-rated). Prices can be stored **tax-inclusive or tax-exclusive** (shop setting). Show a tax breakdown on receipts and invoices, and the shop's TIN.
+
+### 5.5 Money
+- Use `DECIMAL(12,2)` for money and `DECIMAL(12,3)` for quantities.
+- In PHP, do money arithmetic in **integer pesewas** or with `bcmath`. Never use raw floats.
+- Round half up at line level, then sum. The order of discount and tax steps must be documented and the same in the PHP and JS preview.
+
+---
+
+## 6. ROLES, PERMISSIONS & LOCATION SCOPE
+
+### 6.1 Tables
+```
+roles(id, shop_id NULL /* NULL = system role */, name, is_system)
+permissions(id, key, description)            -- e.g. 'pos.sell', 'product.edit', 'barcode.change', 'cost.view'
+role_permissions(role_id, permission_id)
+users(id, shop_id, staff_no, name, email, phone, password_hash, pin_hash, pin_failed_count, pin_locked_until, role_id, status, last_login_at, ...)
+user_locations(user_id, location_id, is_primary)   -- scope
+user_transfer_history(id, shop_id, user_id, from_location_id, to_location_id, transferred_by, reason, created_at)
+invitations(id, shop_id, email, phone, role_id, location_ids JSON, token_hash, expires_at, accepted_at, invited_by)
+```
+
+### 6.2 System roles (seeded; owners may create custom roles)
+| Role | Scope | Key rules |
+|---|---|---|
+| Shop Owner | All | Everything, including billing, barcode change and role management |
+| Branch Manager | Their own branch (+ its branch warehouse) | Manage branch staff, stock and sales; request transfers; approve audits for their branch |
+| Warehouse Manager | Their assigned warehouse(s) | Manage warehouse stock; **approve, edit or reject transfers** coming out of their warehouse; receive purchase orders |
+| Cashier | One branch | **POS only.** Cannot see buy price, profit or margin. Cannot edit products or change barcodes. Void and refund need a manager PIN override |
+| Accountant | All (read) | Reports, expenses, debts. No POS, no stock edits |
+
+### 6.3 Enforcement
+- **Frontend:** `usePermission('key')` hook plus a `<Can permission="...">` component that hides buttons, routes and menu items.
+- **Backend:** route-level permission keys **and** a location-scope check. The backend is authoritative.
+- A **permissions matrix screen** where the owner toggles permissions per role.
+- **Worker transfer:** one click moves a user from Branch A to Branch B. Login stays the same. Update `user_locations` and write `user_transfer_history`. Because scope is loaded live on every request (3A.1), the new branch applies **on the very next request**. Their POS grants on the old branch's tills are revoked.
+- **Manager override:** void, refund, a discount above the threshold, or a price override at POS needs a manager to enter their PIN, which issues a **60-second, single-use, action-bound override token** (3A.3). The approver is logged.
+
+---
+
+## 7. STOCK TRANSFERS (CORE FEATURE)
+
+```
+stock_transfers(id, shop_id, transfer_no, from_location_id, to_location_id,
+                status ENUM('draft','pending','approved','partially_approved','rejected','in_transit','completed','cancelled'),
+                reason ENUM('replenishment','return_damaged','return_excess','rebalance','pos_fetch'),
+                notes, created_by, approved_by, dispatched_by, received_by,
+                created_at, approved_at, dispatched_at, received_at)
+transfer_items(id, transfer_id, product_id, qty_requested, qty_approved, qty_received, note)
+```
+
+**Flows that must work:**
+1. **Request (pull):** a branch manager asks the main warehouse for stock ("Accra Branch needs 50× Milo 400g").
+2. **Approve / edit / reject:** the warehouse manager sees pending requests, changes `qty_approved` per line (can approve less than requested if stock is short) and approves or rejects with a reason.
+3. **Dispatch → Receive (two-step, configurable):** on dispatch, stock leaves the source (`transfer_out`) and the transfer is `in_transit`. On receive, the destination confirms `qty_received` and stock arrives (`transfer_in`). Any difference between dispatched and received is logged as a **variance** and needs a manager to resolve it. Shops can turn on a **one-step mode** where approve = complete.
+4. **Reverse flow:** branch or branch warehouse → main warehouse returns (damaged or excess), with a reason.
+5. **Branch → branch:** e.g. Accra → Kumasi.
+6. **Push transfers:** the warehouse sends stock without a request.
+
+**Rules:** source ≠ destination. Both locations belong to the same shop. Validate available stock at approve/dispatch time, not request time. Everything runs in a transaction through `StockService`. Each status change is recorded with who, when and why. Show in-app notifications (polling is fine; no WebSockets on shared hosting) to the users concerned.
+
+---
+
+## 8. POS — CASHIER SCREEN
+
+**Layout:** full-screen, keyboard-first, works on a 1366×768 touch terminal and on a tablet.
+
+- **Branch lock:** the cashier only sees and sells from their assigned branch location.
+- **Shift / cash drawer:** open a shift with an opening float. Close it with a **cash count and an over/short report** (X-report mid-shift, Z-report at close). `shifts` table.
+- **Product search:** by name (debounced), **barcode scan** (a USB HID scanner sends keystrokes ending in Enter, so detect fast keystroke bursts while focus stays on the POS), or category grid. Show stock available at the branch.
+- **Cart:** change quantity, line discount (amount or %), cart discount, tax breakdown preview, customer attach, notes. **Hold sale / resume sale** (several held carts, saved on the server and locally).
+- **Payments:** Cash (calculates change), MoMo (network + phone + reference), Card (reference), **Credit / Owe** (needs a customer, checks their credit limit, creates a `customer_debts` entry with a due date), and **split payments** across several methods.
+- **Fetch from warehouse:** if the product's branch stock is 0 (or below the cart quantity) and the branch's own **branch warehouse** has stock, show **"Fetch from Warehouse"**:
+  - If the cashier/branch has `transfer.instant_fetch` permission or the shop policy allows auto-approve → do an instant `pos_fetch` transfer (one transaction: warehouse → branch), then continue the sale.
+  - Otherwise → create a `pending` transfer request and tell the warehouse manager.
+- **Checkout (server):** `POST /api/sales` with the items (product_id, qty, any line discount request), payments, customer and a **`client_uuid` idempotency key**. The server reloads prices, checks discount permissions, works out tax, checks stock with `FOR UPDATE`, writes `sales`, `sale_items` (snapshot of name, price, **cost at time of sale**, tax), `sale_payments` and stock movements, and creates the debt if needed — **all in one transaction**. It returns the sale number and the authoritative totals.
+- **After the sale:** print the 80mm receipt (logo, shop and branch details, TIN, items, tax breakdown, payments, change, cashier, date/time, sale no., barcode/QR of the sale no., footer). Optional A4 invoice PDF. **SMS receipt** through the `SmsProvider` interface (default adapter: SMSOnlineGH; mock adapter for dev), sent from a queue.
+- **Returns / refunds:** look up the original sale, return some or all lines, choose to restock or write off as damaged, pay back by the original or another method. Needs a manager override.
+
+### 8.1 Offline mode
+- Cache the product catalogue, prices, tax config and the cashier's signed-in state (never the PIN) in IndexedDB. Use a **`catalog_version`** per shop, bumped on any price or barcode change, so clients fetch only what changed (`?since_version=`).
+- When offline: search, cart, hold and checkout still work. Sales are saved locally with a `client_uuid` and status `queued`, and the receipt prints marked **"OFFLINE – PENDING SYNC"**.
+- **Sync:** when back online (and on a timer), push queued sales in order. The server **deduplicates by `(shop_id, client_uuid)`** (UNIQUE). If stock or price changed meanwhile, the server records the sale at **the server's price** if the shop policy says so, flags it for review, and returns the result. Clearly show unsynced count in the UI.
+- Credit sales and warehouse fetches need to be online (or are queued as pending requests) — document this.
+
+---
+
+## 9. OTHER MODULES
+
+- **Shop profile:** name, logo (upload with **client-side crop + preview**, e.g. `react-easy-crop`), phone, address, TIN, SKU prefix, receipt header and footer, currency GHS, tax components, prices-include-tax flag, SMS API key (**encrypted at rest** with libsodium/openssl and a key in `config.php`; shown only as masked), allow-negative-stock, transfer mode, grace days. The logo appears on the login page (per-shop subdomain or `?shop=` slug), the dashboard, receipts, invoices and barcode labels.
+- **Customers:** CRUD, phone as the main key, credit limit, debt balance, payment history, **loyalty points** (configurable earn rate per GHS and redeem value), purchase history.
+- **Debts & reminders:** debt ledger (sale → debt, payments → reduce it). Ageing report (0–30/31–60/61–90/90+). **Cron** sends SMS reminders X days before and on the due date, then every N days overdue (configurable, with a cap). Every SMS is logged in `sms_logs`.
+- **Suppliers & purchasing:** supplier CRUD → **Purchase Order** (draft → sent → partially received → received → closed) **to the main warehouse** (or any warehouse) → **Goods Received** with quantities received. Optionally update `buy_price` (last cost, or **weighted average cost** — make it a setting and explain it). Supplier balances and payments.
+- **Expenses:** per branch, by category, with an optional receipt upload. They appear in the P&L.
+- **Inventory audit (stocktake):** create an audit for a location (full count or by category) → **freeze the system quantity snapshot** → staff enter counted quantities (scanner-friendly) → variance report (qty and GHS value at cost) → **manager approval** → posted as `audit_adjustment` movements. Sales during the count must be handled correctly (use the snapshot, and document how).
+- **Reports** (filter by date range, branch, cashier, category; all exportable as **CSV and PDF**):
+  - Sales summary, sales by branch, by cashier, by product, by category, by payment method, hourly heatmap
+  - **Profit** = Σ(sell price − **cost snapshot at time of sale**) − discounts. Never use today's buy price for past sales
+  - Stock on hand by location, **stock valuation** (at cost and at retail), low stock / reorder, dead stock (no sales in N days), stock movement history per product
+  - Transfers report, audit variance report, expenses, **P&L per branch**, debts ageing, tax report (by component, for GRA filing), shift Z-reports
+  - Export large reports in chunks (streamed CSV) so shared-hosting memory and time limits are not hit.
+- **Dashboard:** today's sales, transactions, average basket, top products, low-stock alerts, pending transfers, subscription status, and charts by branch (hide profit from roles without permission).
+- **Notifications:** in-app bell (polling every 30–60s) for transfer requests, approvals, low stock and subscription expiry.
+
+---
+
+## 10. BACKEND ARCHITECTURE (PURE PHP)
+
+```
+/api
+  index.php              # front controller: CORS, JSON body parse, router dispatch, global error handler
+  .htaccess              # rewrite all to index.php
+  /core   Router.php, Request.php, Response.php, DB.php (PDO singleton, ERRMODE_EXCEPTION, utf8mb4),
+          TokenService.php (issue/parse/validate/rotate/revoke opaque tokens), DeviceProof.php (ECDSA P-256 verify, raw→DER),
+          Auth.php, Validator.php, Money.php, RateLimiter.php, Crypto.php, Uploader.php, Logger.php
+  /middleware  AuthMiddleware (opaque token), DeviceProofMiddleware, StepUpMiddleware, OverrideTokenMiddleware,
+               SubscriptionMiddleware, PermissionMiddleware, LocationScopeMiddleware, PlanLimitMiddleware, IdempotencyMiddleware
+  /services    StockService, SaleService, TransferService, PricingTaxService, SequenceService,
+               SubscriptionService, PaymentGateway/*, SmsProvider/*, AuditService, ReportService, LoyaltyService
+  /controllers one per module
+  /routes.php  route table: [method, path, controller@action, permission_key, scope_rule]
+/cron
+  subscriptions.php, debt_reminders.php, sms_queue.php, cleanup.php   # CLI-only guard (php_sapi_name()==='cli')
+/config/config.php (outside public_html if possible)
+```
+- Controllers are thin. Business rules live in services. Services own transactions.
+- Validate every input with clear field-level errors (HTTP 422).
+- Pagination, sorting and search on every list endpoint.
+- Log errors to a file outside the web root. `APP_DEBUG` flag.
+
+## 11. FRONTEND ARCHITECTURE
+
+```
+/frontend/src
+  /api        axios instance (base URL from env, attaches `Authorization: Bearer` + `X-Device-Proof`, single-flight
+              refresh on 401 with Web Locks, `withCredentials: false`, 402 → /renew)
+  /auth       deviceKey.js (WebCrypto P-256, non-extractable, IndexedDB), proof.js (build + sign proofs, clock offset),
+              tokenStore.js (access token in memory only; refresh/device credential in IndexedDB), pinVerifier.js (offline PBKDF2)
+  /stores     authStore, shopStore, cartStore (persisted), offlineStore, uiStore  (Zustand)
+  /offline    db.js (IndexedDB schema), syncQueue.js, catalogSync.js
+  /components ui/ (Button, Modal, Table, Input, Select, Badge, Toast...), Can.jsx, BarcodeLabel.jsx,
+              ReceiptThermal.jsx, InvoiceA4.jsx, LogoCropper.jsx, DataTable with export
+  /layouts    PublicLayout, AppLayout (sidebar by permission), PosLayout (full screen), SuperAdminLayout
+  /pages      landing, auth, onboarding, billing/renew, dashboard, pos, products, categories, barcodes,
+              stock, transfers, warehouses, branches, users, roles, customers, debts, suppliers,
+              purchase-orders, expenses, audits, reports, settings, super-admin/*
+  /routes     route guards: RequireAuth, RequireSubscription, RequirePermission
+  /hooks      usePermission, useBarcodeScanner, useOnlineStatus, useDebounce
+  /utils      money.js (pesewas math, must match PHP), phone.js (GH normalise), format.js
+```
+- Clean, modern, responsive UI. Ghana-friendly defaults (₵, Accra time, 0XX phone input).
+- Loading, empty and error states on every page. Confirmation dialogs for destructive actions.
+- Accessible forms; POS fully usable by keyboard (F-key shortcuts: F2 search, F4 hold, F8 pay, F9 resume, Esc clear).
+
+---
+
+## 11A. UI DESIGN REFERENCE (MATCH THE ATTACHED MOCKUP)
+
+A design mockup is attached. Match its visual language:
+- **Palette:** deep Ghana green as the primary colour (e.g. `#1B7A3A`) for primary actions, active nav, the "POS" nav button and positive KPIs. **Gold/amber** accent (e.g. `#D4A72C`) for secondary KPI cards and charts. White cards on a very light grey background; soft shadows; rounded corners (`rounded-xl`). Put these in `tailwind.config.js` as theme tokens (`brand`, `accent`). Let each shop override the primary colour from its logo/settings.
+- **Sidebar:** Dashboard, Sales, Inventory, Branches, Warehouses, Transfers, Customers, Settings, then a highlighted **POS** button at the bottom. Hide items by permission.
+- **Header status pill:** "● Live • Synced" when online with an empty queue, "● Offline • N pending" (amber), "● Sync error" (red). The pill is clickable and opens the sync queue panel.
+- **Dashboard KPI row:** Total Sales (GHS, % change vs previous period, sparkline), Branches Active (names listed), Warehouse Stock (units + low-stock count + mini bar chart), Daily Transactions (+N today). Below: a **7-day sales trend** line chart and a **Recent Products** list (image, barcode, stock, "In Stock / Low / Out" badge).
+- **Branch cards:** sales today, staff count, online/offline status (from the last heartbeat of the branch's POS devices) and open/closed status (from shift state).
+- **Warehouse card:** stock units, inbound units (in-transit transfers + open POs), and a warehouse code (e.g. `WH-TEMA-001`).
+- **Barcode label:** as in the mockup — SKU | name, CODE128 bars, category, price, SKU.
+- **Receipt:** as in the mockup, but the tax lines must show the **configured tax components** (not one hard-coded "VAT 0%"), plus a verification QR (Section 11F).
+- **SMS invoice:** sender ID = shop name (registered with the SMS provider), order number, items (cut short to fit 2 SMS segments), amount, payment status, thank-you line, and a **tracking link** `https://{domain}/r/{public_token}` → public read-only e-receipt page (Section 11F).
+
+---
+
+## 11B. ADVANCED FRONTEND FEATURES
+
+1. **PWA:** installable, offline app shell, versioned service-worker cache, an "Update available → Reload" prompt (never hot-swap the app in the middle of a sale).
+2. **Multi-tab safety:** use the **Web Locks API** (with a `BroadcastChannel` fallback) so only **one tab** runs the sync engine. The cart lives in one tab only; warn if the POS is opened in a second tab.
+3. **Device registration:** each POS terminal gets a `device_id` (UUID kept in IndexedDB). It is registered with the server, named by the owner ("Accra Till 1"), sends a heartbeat every 60s, and can be revoked remotely. Sales and syncs carry the `device_id`.
+4. **Customer-facing display:** an optional second window/screen (`/pos/display`), fed through `BroadcastChannel`, showing cart lines, total, change and the shop logo.
+5. **Hardware:** camera barcode scanning on phones/tablets (`BarcodeDetector` API, falling back to `@zxing/browser`). Optional ESC/POS printing over **WebUSB/Web Serial**, with cash-drawer kick, falling back to the browser print dialog. Optional weighing-scale barcodes (EAN-13 with embedded price/weight prefix, configurable).
+6. **Optimistic UI with rollback** for low-risk actions (hold sale, notes). **Never** optimistic for stock-changing or money actions: those wait for the server (or the offline queue).
+7. **Double-submit protection:** buttons are disabled while a request is in flight, and **every mutation carries an idempotency key** generated once per user action (Section 11D).
+8. **Lock screen:** auto-lock the POS after N minutes idle. Unlock with a 4–6 digit **PIN** (online through `/auth/pin`, offline through the local PIN verifier, Section 3A.7); the cart is kept. Quick cashier switching ends the old grant and starts a new one (each sale records the cashier who completed it).
+9. **Command palette (Ctrl+K)** for back-office navigation and product lookup. A full **keyboard shortcut map** (`?` shows help).
+10. **Performance:** route-level code splitting (`React.lazy`), virtualised long tables (`@tanstack/react-virtual`), debounced server-side search, images resized on upload (WebP) and lazy-loaded. Budget: POS initial JS under 250 KB gzipped; product search under 100 ms from the local IndexedDB index.
+11. **Data fetching:** TanStack Query (or a small cache layer) for caching, retries with exponential backoff + jitter, and `stale-while-revalidate`. Retries **reuse the same idempotency key**.
+12. **Resilience:** an error boundary per route. A client error reporter (`POST /api/client-errors`, rate-limited, with PII scrubbed). Offline-aware forms that refuse unsafe offline actions with a clear message.
+13. **Accessibility & i18n:** WCAG AA contrast, focus rings, ARIA on dialogs. All strings go through an i18n layer (English first, ready for more languages). Currency/date helpers lock to `en-GH`, `GHS` and `Africa/Accra`.
+14. **Dark mode** for the back office (the POS stays in a high-contrast light theme).
+15. **Reports UI:** saved filters, date presets (Today, Yesterday, This Week, MTD, Last Month), drill-down from a chart to its transactions, and background export with a download notice.
+
+---
+
+## 11C. ADVANCED BACKEND FEATURES
+
+1. **API versioning:** all routes under `/api/v1/`. Version the response envelope too.
+2. **Request ID:** every request gets an `X-Request-Id` (taken from the client or generated). It appears in all logs, error responses and audit rows.
+3. **Structured logging:** JSON lines (`ts, level, request_id, shop_id, user_id, route, ms, status`), with PII masked (phones become `233*****1234`). Log rotation by date. Slow-query log for anything over 500 ms.
+4. **Optimistic concurrency:** editable master data (products, prices, customers, settings, roles) has a `row_version INT`. Updates send `If-Match`/`row_version`. A mismatch returns **409 CONFLICT** with the current record so the UI can show "someone else changed this".
+5. **Conditional state transitions:** every workflow status change is a guarded update — `UPDATE stock_transfers SET status='approved' ... WHERE id=? AND shop_id=? AND status='pending'`. If 0 rows change, return 409 (no double approve or dispatch). State machines are defined once per entity in PHP (`allowedTransitions` map) and covered by tests.
+6. **Immutable financial records:** sales, payments, stock movements and debt entries are **never updated or deleted**. Corrections are **reversal entries** (void creates `sale_void` movements and negative payment rows that point to the original). Master data is soft-deleted (`deleted_at`).
+7. **Transactional outbox:** side effects (SMS, emails, outbound webhooks, notifications) are written to an `outbox` table **in the same DB transaction** as the business change. A cron worker sends them with retries and exponential backoff (1m, 5m, 30m, 2h, 12h), and moves them to a `dead_letter` status after the maximum attempts, with an admin "retry" button. A committed sale therefore never loses its SMS, and a rolled-back sale never sends one.
+8. **Job runner for shared hosting:** one cron entry (`* * * * * php cron/run.php`) dispatches due jobs from a `jobs` table. Each job takes a **lock** (`GET_LOCK('job:name', 0)` or a lock row with a TTL), so runs never overlap. A heartbeat and the last-run time show in Super Admin.
+9. **Pre-aggregated reporting:** `daily_sales_summary(shop_id, location_id, date, gross, discounts, tax, net, cost, profit, txn_count, by_payment_method JSON)`, updated incrementally when a sale commits (same transaction) and rebuilt nightly by reconciliation (Section 11E). Dashboards read the summaries, never the raw rows.
+10. **Plan feature flags:** `plan_features(plan_id, feature_key, limit_value)`, e.g. `offline_pos`, `sms`, `multi_warehouse`, `api_access`, `audit_log_export`. Enforced through middleware and exposed to the frontend via `/api/v1/me/capabilities`.
+11. **HTTP caching:** `ETag`/`If-None-Match` on catalogue and settings endpoints. The catalogue delta endpoint uses `since_version`.
+12. **Health & status:** `GET /api/v1/health` (DB ping, disk space for uploads, last cron heartbeat, outbox backlog, dead letters). Super Admin sees a **system status page**.
+13. **Maintenance mode:** a flag in config/DB → API returns 503 with `Retry-After`. The offline POS keeps selling and queues sales.
+14. **Data export & portability:** the owner can export all shop data (ZIP of CSVs + uploads) as a background job, with a signed download link that expires in 24h.
+15. **Testing:** PHPUnit-style tests runnable without Composer (a small test runner is acceptable) for money/tax maths, the state machines, StockService concurrency, idempotency replay and the tenant-isolation checks. JS unit tests for the money utilities (they must match PHP on a shared set of test vectors in a JSON file).
+
+---
+
+## 11D. IDEMPOTENCY — FULL DESIGN (MANDATORY)
+
+**Goal:** a retried, duplicated, replayed or double-clicked request must never create a second sale, payment, transfer action, stock movement, debt, SMS or subscription activation.
+
+### Layer 1 — Generic idempotency middleware (all POST/PUT/PATCH/DELETE mutations)
+```
+idempotency_keys(id, shop_id, user_id, idem_key CHAR(36), method, route,
+                 request_hash CHAR(64), status ENUM('processing','completed','failed'),
+                 response_code SMALLINT, response_body MEDIUMTEXT, resource_type, resource_id,
+                 locked_until DATETIME, created_at, expires_at,
+                 UNIQUE(shop_id, idem_key))
+```
+- The client sends the `Idempotency-Key: <uuid v4/v7>` header. It is **required** on money and stock endpoints (missing key → 400) and optional elsewhere.
+- `request_hash = sha256(method + route + canonical JSON body + user_id)`.
+- **Flow:**
+  1. `INSERT ... status='processing', locked_until=NOW()+30s`. On duplicate key, read the existing row:
+     - `completed` + **same hash** → **replay** the stored `response_code` + `response_body` (add header `Idempotent-Replayed: true`). No business logic runs.
+     - `completed` + **different hash** → **422 IDEMPOTENCY_KEY_REUSED**.
+     - `processing` and `locked_until` in the future → **409 REQUEST_IN_PROGRESS** with `Retry-After: 2`.
+     - `processing` but the lock has expired (the worker crashed) → take over the lock and run again (safe because of Layer 2).
+     - `failed` with a 4xx validation error → replay the error. A failure with 5xx → allow a retry.
+  2. Run the business logic. Write the final response into the row **inside the same DB transaction** as the business writes where possible, so the business change and the key record commit or roll back together.
+- Keys expire after 72h (cleanup cron). Offline sales use their own natural key (below), so they are not limited by this expiry.
+
+### Layer 2 — Natural/business idempotency (defence in depth: the DB unique constraints are the final guard)
+| Operation | Natural key / guard |
+|---|---|
+| Sale (online & offline) | `UNIQUE(shop_id, client_uuid)` on `sales`. On a repeat, return the existing sale |
+| Sale payment | `UNIQUE(shop_id, sale_id, client_payment_uuid)`; MoMo/card `UNIQUE(shop_id, method, provider_reference)` |
+| Stock movement | `UNIQUE(shop_id, reference_type, reference_id, product_id, location_id, type)` |
+| Transfer approve/dispatch/receive | Guarded status `UPDATE ... WHERE status=<expected>`; 0 rows → 409 |
+| Gateway webhook | `UNIQUE(provider, event_id)` in `webhook_events`; verify the signature **before** storing; process exactly once |
+| Subscription activation | `UNIQUE(payment_reference)`; activation is a guarded transition on the payment row |
+| Debt payment | `client_uuid` UNIQUE |
+| SMS / outbox | `UNIQUE(dedupe_key)`, e.g. `sale_receipt:{sale_id}`, `debt_reminder:{debt_id}:{date}` |
+| Cron jobs | Named lock + `UNIQUE(job_name, run_window)` per scheduled window |
+| Invitations | One active invite per `(shop_id, email/phone)` |
+| Sequence numbers | Allocated inside the same transaction as the record, so a rolled-back transaction never wastes or duplicates a number. Gaps can still appear and are logged |
+
+### Layer 3 — Client behaviour
+- The idempotency key is generated **once per user intent** (e.g. when "Pay" is pressed), **stored with the queued action** in IndexedDB, and **reused on every retry**, including after a page reload or device restart.
+- The offline sync pushes in **batches** (`POST /api/v1/sync/sales`, at most 50 per batch). The server returns a **per-item result** (`created | duplicate | rejected | flagged`), so a partial failure never re-sends items that succeeded.
+- Network timeout ≠ failure: the client **re-sends with the same key**. It never makes a new key for the same intent.
+
+---
+
+## 11E. RECONCILIATION PROCESSES (MANDATORY)
+
+Every reconciliation **detects and reports**. **It never silently fixes data.** Fixes go through the normal approved paths (adjustments, reversals), so the audit trail stays complete.
+
+```
+reconciliation_runs(id, shop_id NULL, type, scope JSON, started_at, finished_at, status, checked_count, exception_count, triggered_by ENUM('cron','user'))
+reconciliation_exceptions(id, run_id, shop_id, type, severity ENUM('info','warning','critical'),
+                          entity_type, entity_id, location_id, expected, actual, difference,
+                          details JSON, status ENUM('open','investigating','resolved','ignored'),
+                          resolution_note, resolved_by, resolved_at, resolution_ref_type, resolution_ref_id)
+```
+
+| # | Reconciliation | When | Check | Action on mismatch |
+|---|---|---|---|---|
+| 1 | **Stock ledger vs balance** | Nightly + on demand | `product_stock.qty` = `SUM(stock_movements.qty_change)` per product/location; no negative stock unless allowed | Critical exception; manager posts an approved `adjustment`. Show the drift history |
+| 2 | **Sale internal integrity** | On commit (assert) + nightly | Header totals = Σ items − discounts + tax; Σ payments = total (+ change for cash); cost snapshot present; each sold item has a stock movement | Critical exception |
+| 3 | **Cash / shift (till) reconciliation** | At shift close | Expected cash = opening float + cash sales − cash refunds − cash payouts ± drops; compared with the **blind count** (cashier enters the count before seeing the expected figure) | Over/short recorded; above a threshold needs manager sign-off; repeated shortages flagged per cashier |
+| 4 | **MoMo / card settlement** | Daily | Each `sale_payments` (MoMo/card) row matched to a provider transaction (API pull, or CSV statement import with column mapping): `matched / missing_at_provider / missing_in_pos / amount_mismatch / duplicate` | Exceptions queue for the accountant; manual match UI |
+| 5 | **Subscription payments** | Every 15 min (pending) + daily | Payments stuck in `pending` re-verified with the gateway's verify API (covers missed webhooks); active subscriptions have a matching paid payment | Activate or fail through the guarded transition; alert Super Admin |
+| 6 | **Transfers in transit** | Hourly | `in_transit` older than N hours (configurable); `qty_dispatched ≠ qty_received` variance | Notify both locations; variance becomes a damage/loss adjustment with approval |
+| 7 | **Customer debt ledger** | Nightly | `customers.debt_balance` = Σ debts − Σ debt payments; credit sales have debt rows | Exception + recompute via an approved correction |
+| 8 | **Offline device sync** | Each sync + daily | The device sends a **daily manifest** (count + total of the sales it created, the `client_uuid` list hash); the server compares it with what it has received | Missing sales flagged by device; prompt the device to re-send its queue |
+| 9 | **Price-drift on offline sales** | During sync | Price used offline vs server price at sale time | Accept per shop policy; flag differences above a threshold for review |
+| 10 | **Daily summaries vs raw** | Nightly | `daily_sales_summary` = aggregate of raw `sales` for that day | Rebuild the summary row (the **only** auto-fix allowed, since it is derived data); log it |
+| 11 | **Purchase 3-way match** | When a supplier invoice is entered | PO qty/price vs GRN received qty vs supplier invoice | Block payment approval until resolved or overridden with a reason |
+| 12 | **Outbox / SMS delivery** | Hourly | Dead letters; SMS delivery reports (`delivered/failed`) vs `sms_logs` | Retry / alert; show SMS credit usage |
+| 13 | **Audit-log hash chain** | Nightly | Hash chain verifies end to end (Section 11F) | **Critical** security alert to the owner + Super Admin |
+
+**Day-end & period close:**
+- **Branch End-of-Day:** every shift is closed, the sync queue is empty for every device, and recons 1–3 have passed or their exceptions are acknowledged → the day is marked `closed`.
+- **Period lock:** an owner/accountant can lock a month. No back-dated sales, adjustments or expenses into a locked period; corrections are dated in the current period.
+- **Reconciliation dashboard:** open exceptions by type, severity and branch; ageing; one-click drill-down to the source records; resolution workflow.
+
+---
+
+## 11F. SECURITY — CIA TRIAD (MANDATORY)
+
+### C — Confidentiality
+1. **Tenant isolation** (Section 3) plus an **automated isolation test** that calls every endpoint with another shop's IDs and expects 404/403.
+2. **Field-level redaction** by permission, done in the serializer: cost, profit, supplier prices, customer phone (masked for cashiers after the sale), SMS/API keys.
+3. **Opaque tokens (Section 3A):** no JWT, no sessions, no cookies. Access token in memory only. Refresh token and device credential in IndexedDB, **useless without the device's non-extractable private key**, so XSS cannot take a working credential to another machine. Strict CSP keeps XSS out in the first place. Refresh tokens rotate, and **reuse detection** revokes the whole family.
+4. **MFA:** TOTP (RFC 6238, hand-written, no Composer) **required for Shop Owner and Super Admin**, optional for others. Backup codes are stored hashed.
+5. **Password policy:** at least 10 characters, checked against a bundled list of common passwords. **Step-up re-authentication** (5-minute elevated window) for sensitive actions (change barcode, bank/SMS keys, role changes, data export).
+6. **Sign-in management:** users can see their active **grants** (device, IP, last used) and revoke them. The owner can revoke every grant of a user or of the whole shop, and revoke a till. Revocation works **immediately** because every token is checked in the DB.
+7. **Encryption at rest** for secrets (SMS/payment keys, TOTP secrets, API key metadata) with libsodium `secretbox`, **versioned keys** (`key_id` stored with the ciphertext) to allow key rotation.
+8. **Private files:** expense receipts, exports and supplier documents are stored **outside the web root** and served through PHP with an auth check or a **signed URL that expires**. Public files only: logos and product images.
+9. **Public e-receipt links:** `public_token` = 128-bit random (not the sale ID), with an optional expiry. The page shows no customer phone and no cost data. Rate-limited.
+10. **Transport & headers:** HTTPS only + HSTS. `Content-Security-Policy` (no inline scripts; allow-list the API and CDN), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (except the customer display route on the same origin), `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera only on POS routes).
+11. **Logs & errors** never contain passwords, PINs, full tokens (only `prefix_selector…`), full phone numbers or keys. The log scrubber finds token-shaped strings by prefix + checksum and masks them.
+12. **Ghana Data Protection Act, 2012 (Act 843):** customer data kept to what is needed, SMS marketing consent flag per customer with opt-out, data export on request, a retention setting, and a privacy notice page. The deployment guide reminds the operator to check their registration duties with the Data Protection Commission.
+
+### I — Integrity
+1. **Server-side truth:** all prices, tax, totals and stock are recalculated in PHP (Section 3). DB constraints (FK, UNIQUE, CHECK on qty ≥ 0 where applicable, NOT NULL) back up the application rules.
+2. **Transactions + row locks + guarded transitions + optimistic versioning** (Sections 5.2, 11C).
+3. **Immutable ledgers with reversal entries** (11C-6).
+4. **Tamper-evident audit log:** each `audit_logs` row stores `prev_hash` and `row_hash = sha256(prev_hash || canonical_json(row))`, chained per shop. The nightly verification is recon #13. The DB user for the app has no rights to `UPDATE`/`DELETE` on `audit_logs` (document how to set this in cPanel, or enforce it through a trigger that blocks updates and deletes).
+5. **Signed receipts:** each sale gets a `verify_code = HMAC-SHA256(server_secret, shop_id|sale_no|total|created_at)` (first 10 characters, Base32), printed as a QR. Scanning it opens `/verify/{sale_no}?c=` → confirms the receipt is genuine. This stops fake receipts being used for returns.
+6. **Webhook integrity:** verify the gateway signature (e.g. Paystack HMAC-SHA512 of the raw body with the secret key) **and** check with the gateway's verify API before activating anything. Reject replays older than the allowed window.
+7. **Separation of duties (maker–checker):** whoever creates a transfer, stock adjustment, audit posting, large refund or price change **cannot approve it**. Enforce this in the API.
+8. **Device-signed sales:** every offline sale carries the till's ECDSA signature, checked at sync (3A.7). This proves which registered till created it and that it was not changed on the way.
+9. **Loss-prevention / fraud rules** (alerts + an exceptions report): refresh-token reuse, PIN brute-force attempts, sign-ins from new devices, too many voids or refunds per cashier per shift, refunds with no original sale, discounts above the threshold, price overrides, "no-sale" drawer opens, sales outside opening hours, same customer credit sales above the limit, sales on a revoked device, and stock adjustments above a set value.
+10. **Upload integrity:** check the file's real type with `finfo`, re-encode images with GD (this removes any payload), use random file names, enforce size limits, and block script execution in upload folders.
+11. **Supply chain:** commit `package-lock.json`; run `npm audit` in the build steps; no runtime CDN scripts without SRI; vendored PHP libraries pinned with checksums noted.
+
+### A — Availability
+1. **Offline-first POS** (Section 8.1) keeps selling through internet and server outages. This is the main availability control.
+2. **Backups:** a daily cron `mysqldump` (gzipped, encrypted with a key held off-server) + `/uploads` archive, **copied off-site** (e.g. SFTP/S3-compatible storage or email to a backup mailbox, configurable). Keep 7 daily, 4 weekly and 6 monthly copies. A **monthly restore test** procedure is in the docs. Target **RPO ≤ 24h** (≤ 1h optional with hourly incremental table exports of sales/stock), **RTO ≤ 4h**.
+3. **Abuse protection:** rate limits per IP + per user + per shop. Login uses **progressive delays** and CAPTCHA after repeated failures, not hard account lockout (lockout can be abused to block real users). Request body size limits; maximum date ranges and row caps on reports; heavy exports run as background jobs.
+4. **Graceful degradation:** if the SMS or payment provider is down, the outbox queues and retries, and the sale still completes. If the reports summaries are behind, show a "data as of HH:MM" label.
+5. **Performance on shared hosting:** indexes on every filter/join column, no N+1 queries, pagination everywhere, summary tables for dashboards, short transactions (no external HTTP calls inside a DB transaction), PDO persistent connections off, `max_execution_time`-aware batch jobs that resume from a cursor.
+6. **Monitoring:** `/api/v1/health` watched by an external uptime monitor. Alerts (email/SMS to Super Admin) for health failures, a stale cron heartbeat, outbox dead letters, critical reconciliation exceptions and a disk-quota threshold.
+7. **Incident runbook** (in the docs): detect → contain (maintenance mode, revoke all grants of the shop or the whole platform with one statement, revoke compromised tills and API keys, rotate the encryption and HMAC keys through their key id) → recover (restore, re-sync offline devices) → post-incident review.
+
+---
+
+## 12. DATABASE & SEED DATA
+
+Provide **one complete `database.sql`** that has:
+- InnoDB, `utf8mb4_unicode_ci`, foreign keys, sensible indexes (composite indexes starting with `shop_id`), UNIQUE constraints as listed above, `created_at`/`updated_at`.
+- All tables: platform_admins, plans, shops, subscriptions, payments, locations, branches, users, roles, permissions, role_permissions, user_locations, user_transfer_history, invitations, categories, products, product_stock, stock_movements, barcode_history, price_history, shop_sequences, tax_components, tax_classes, stock_transfers, transfer_items, customers, customer_debts, debt_payments, loyalty_transactions, sales, sale_items, sale_payments, held_sales, shifts, suppliers, purchase_orders, purchase_order_items, goods_receipts, goods_receipt_items, expenses, expense_categories, inventory_audits, inventory_audit_items, sms_logs, sms_queue, notifications, audit_logs (with prev_hash/row_hash), rate_limits, settings,
+  **plus:** plan_features, devices, device_heartbeats, sync_manifests, idempotency_keys, webhook_events, outbox, jobs, job_locks, daily_sales_summary, reconciliation_runs, reconciliation_exceptions, provider_statements, provider_statement_lines, supplier_invoices, period_locks, day_closures, mfa_secrets, mfa_backup_codes, fraud_alerts, encryption_keys (metadata only, no key material),
+  **auth (Section 3A):** auth_grants (shop_id, user_id / platform_admin_id, device_id, client_type, scopes, auth_level, elevated_until, impersonated_by, ip, user_agent, last_used_at, absolute_expires_at, revoked_at, revoke_reason), auth_tokens (grant_id, type, family_id, selector UNIQUE, verifier_hash, expires_at, used_at, replaced_by, revoked_at), device_keys (device_id, public_key_spki, alg, created_at, revoked_at), auth_nonces (jti UNIQUE, expires_at), one_time_tokens (purpose, selector UNIQUE, verifier_hash, payload JSON, action_hash, expires_at, consumed_at), api_keys (shop_id, name, selector UNIQUE, verifier_hash, scopes, ip_allowlist, last_used_at, expires_at, revoked_at), pin_verifiers_issued (device_id, user_id, issued_at), security_events.
+- **There are no `sessions`, `user_sessions` or `refresh_tokens` tables, and no `token_version` column.**
+- Add `row_version` to editable master tables and `deleted_at` to soft-deletable ones. Financial and ledger tables have neither (they are immutable).
+
+**Seed data** (realistic Ghanaian data; every login password = `Password@123`, hashed with `password_hash` — output real bcrypt hashes):
+- 1 Super Admin (`admin@platform.test`)
+- 3 plans (Starter, Pro, Enterprise)
+- **1 shop: "Melcom Demo"**, prefix `MEL`, an active Pro subscription valid for 30 days from install, and 1 paid payment record
+- Locations: **1 Main Warehouse (Tema)**, **2 branches: Accra (Osu) and Kumasi (Adum)**, **2 branch warehouses** (one per branch)
+- **5 users:** Owner, Accra Branch Manager, Main Warehouse Manager, Accra Cashier, Accountant — each with the right `user_locations`, a staff number, and a demo PIN (`2580` for the cashier and `1470` for the manager, hashed)
+- 1 registered demo till ("Accra Till 1"). Its device key is created on first run, so the seed only creates the `devices` row and the install guide shows how to pair it
+- Categories (Beverages, Groceries, Household, Toiletries, Electronics)
+- **10 products** with SKUs/barcodes `MEL-0001`…`MEL-0010` (e.g. Milo 400g, Peak Milk Tin, Gino Tomato Paste, Frytol Oil 1L, Royal Aroma Rice 5kg, Ideal Milk, Key Soap, Pepsodent 140g, Voltic Water 1.5L, Nasco Kettle), realistic GHS buy/sell prices, opening stock across locations (posted as `opening` movements so the ledger matches the balances)
+- Tax components seeded as configurable examples
+- **1 completed transfer example**: Main Warehouse → Accra Branch, 50× Milo, with matching stock movements
+- 2 customers (1 with an open debt), 1 supplier, and 2–3 sample sales so the reports show data
+- `shop_sequences` set to continue correctly after the seed
+
+---
+
+## 13. DESIGN DECISIONS YOU MUST STATE FIRST
+
+Before writing code, write a short **Architecture Decision Record** covering at least these:
+1. Unified `locations` model, and how it maps to the original spec's branch/warehouse wording
+2. Two-step and one-step transfer modes
+3. Stock ledger + cached balance, locking strategy, deadlock avoidance
+4. Money/rounding/tax calculation order (identical in JS and PHP)
+5. Offline sync conflict policy + idempotency
+6. Costing method (last cost vs weighted average) and the cost snapshot on sales
+7. Opaque-token design (3A): format, selector/verifier, grants, device binding + proof, refresh rotation with grace window and reuse detection, PIN sign-in on trusted tills, offline auth, and why there are no sessions, cookies or JWT
+8. Shared-hosting constraints (cron, no WebSockets, no Composer, memory/time limits, file permissions)
+9. Idempotency layers (11D): how the key record and the business write share one transaction, and crash takeover
+10. Outbox + job runner design, and lock strategy for overlapping cron runs
+11. Reconciliation philosophy (detect, don't auto-fix) and day-end/period-close rules
+12. CIA controls: device-bound opaque tokens, step-up and override tokens, audit hash chain, receipt HMAC, device-signed offline sales, backup/restore targets
+13. Every assumption you made where this spec was silent
+
+---
+
+## 14. OUTPUT PLAN (PHASED — FOLLOW EXACTLY)
+
+The full system is too big for one response. Deliver it in **phases**. At the end of each phase, output a ✅ checklist of what was delivered, then stop and write **"Reply CONTINUE for Phase N+1."**
+
+| Phase | Deliverable |
+|---|---|
+| **1** | ADR (Section 13), **full folder tree** (frontend + backend + cron + config), complete `database.sql` with schema + seed data, `config.php.example`, `.htaccess` files (incl. security headers) |
+| **2** | PHP core (`/core`, `/middleware`), **idempotency middleware**, request-id + structured logger, **opaque token service + all auth endpoints in 3A.9** (login, MFA challenge, PIN sign-in, device registration, device proof verification, refresh rotation with grace window + reuse detection, step-up, manager override tokens, one-time tokens, grants list/revoke, API keys, signout/signout-all, invite accept, password reset), crypto (secretbox + key versions), rate limiter, audit hash-chain service, router + `routes.php` with **every** endpoint listed (method, path, permission, scope, idempotency required?) |
+| **3** | PHP services + controllers: StockService, products/categories/barcodes (incl. barcode change + history), locations/branches/warehouses, devices, users/roles/permissions/worker transfer, stock transfers (all flows with guarded state machine + maker–checker) |
+| **4a** | PHP: sales/POS (checkout, hold/resume, returns/voids as reversals, shifts with blind count, instant fetch, **batch offline sync with per-item results + manifests**), signed receipts + public receipt/verify pages, customers/debts/loyalty, suppliers/PO/GRN/supplier invoice 3-way match, expenses |
+| **4b** | PHP: outbox + job runner + all cron jobs, subscriptions/payments (mock + Paystack/Hubtel interfaces, signed idempotent webhooks, pending re-verify), SMS provider + delivery reports, **all 13 reconciliations + exceptions API**, day-end close + period locks, fraud rules, reports + summaries + CSV/PDF export, backups script, health endpoint, super-admin API |
+| **5** | React foundation: Vite/Tailwind config with the **brand theme from the mockup**, `package.json`, auth layer (device key, proofs, in-memory access token, single-flight refresh with Web Locks, grants screen), axios (bearer + proof headers, idempotency-key helper, retry with backoff), Zustand stores, route guards, `Can`/`usePermission`, layouts (sidebar + sync status pill), UI kit, i18n, landing page, auth + MFA pages, onboarding, renew/billing page |
+| **6** | React: **POS screen** (complete: scanner + camera scan, cart, payments, split pay, credit, hold/resume, fetch-from-warehouse, lock screen/PIN, cashier switch, customer display, receipt 80mm with verify QR, A4 invoice, shifts + blind count), offline IndexedDB + sync engine (Web Locks, batch sync, manifests) + service worker/PWA + device registration |
+| **7** | React: dashboard (matching the mockup), products/barcodes (label printing), stock, transfers (request/approve/dispatch/receive UI), branches/warehouses, users/roles matrix + active sign-ins (grants), tills and API keys, customers/debts, suppliers/PO, expenses, audits, **reconciliation dashboard + exception workflow**, fraud alerts, settlement statement import/matching, reports + exports, settings (logo crop, keys, period lock), super-admin panel + system status |
+| **8** | **AvestHost cPanel deployment guide** (below), a manual **test checklist** for every critical flow, the automated tests (11C-15), security-hardening checklist, backup/restore runbook and incident runbook |
+
+### Deployment guide (Phase 8) must cover:
+1. Set the PHP version to 8.1+ in cPanel (MultiPHP Manager) and enable the extensions `pdo_mysql`, `mbstring`, `openssl`, `sodium`, `gd`/`imagick`, `bcmath`, `fileinfo`
+2. Create the MySQL DB and user (MySQL Database Wizard), grant privileges, and import `database.sql` with phpMyAdmin (and what to do if the import times out)
+3. Upload the backend to `public_html/api`, put config outside `public_html`, and set file and folder permissions (644/755, `uploads` writable)
+4. Run `npm run build` locally with the correct `VITE_API_URL`, upload `dist/` to `public_html`, and add the SPA `.htaccess` fallback to `index.html` that excludes `/api` and `/uploads`
+5. Force SSL (AutoSSL / Let's Encrypt) + HTTPS redirect
+6. Set up **cPanel Cron Jobs** with exact command lines and schedules for each `/cron` script
+7. Set the HMAC (receipt) secret, encryption key, SMS and payment keys; turn on production mode
+8. Do a smoke test with the seeded accounts; change all seed passwords; turn on MFA for the owner and Super Admin
+9. Set up the single job-runner cron (`* * * * * php /home/USER/app/cron/run.php`) and confirm the heartbeat on the status page
+10. Set up the encrypted daily backup + off-site copy; do one **test restore** before go-live
+11. Register an external uptime monitor on `/api/v1/health`; set alert email/SMS
+12. Update procedure: maintenance mode → backup → upload → run migrations → health check → turn off maintenance mode
+
+---
+
+## 15. QUALITY BAR / ACCEPTANCE CRITERIA
+
+The system is correct only if all of these hold:
+- [ ] A user from Shop A can never read or change Shop B's data through **any** endpoint (try it by tampering with IDs)
+- [ ] A cashier's API responses never contain `buy_price`, cost or profit
+- [ ] The checkout total is always calculated by the server; changing the price in the request changes nothing
+- [ ] Two cashiers selling the last unit at the same moment → exactly one succeeds
+- [ ] Submitting the same offline sale twice creates exactly one sale
+- [ ] After a barcode change, the old barcode returns "not found" at the POS (online, and offline after catalogue sync)
+- [ ] Every stock balance equals the sum of its `stock_movements`
+- [ ] An expired subscription blocks the POS (402) but allows renewal and read-only export
+- [ ] Plan limits are enforced when creating branches and users
+- [ ] Every transfer status change and every stock adjustment can be traced to a user, a time and a reason
+- [ ] The app works on shared hosting with no Composer, no Node and no root access
+- [ ] Replaying any mutation with the same `Idempotency-Key` returns the original response and changes nothing; reusing a key with a different body returns 422
+- [ ] Killing the PHP process in the middle of a checkout and retrying gives exactly one sale, one set of stock movements and one SMS
+- [ ] A Paystack/Hubtel webhook delivered 3 times activates the subscription once; a webhook with a bad signature is rejected
+- [ ] Approving the same transfer from two browsers at once → one succeeds, the other gets 409
+- [ ] The person who created a transfer or adjustment cannot approve it
+- [ ] Changing one stock row by hand in the DB is caught by the nightly reconciliation as a critical exception
+- [ ] Editing or deleting an `audit_logs` row by hand breaks the hash chain and raises an alert
+- [ ] A receipt with an edited total fails `/verify`
+- [ ] A shift close shows the correct over/short against the blind count
+- [ ] A refresh token used twice (outside the 10 s grace window, or from another device) revokes the whole token family and grant
+- [ ] No `session_start`, `$_SESSION`, `setcookie` or JWT code exists anywhere (automated search test)
+- [ ] A revoked grant, till or API key is rejected on the **very next** request
+- [ ] A valid access token copied to another machine fails on every endpoint that needs a device proof
+- [ ] A replayed `X-Device-Proof` (same `jti`) is rejected
+- [ ] A manager override token works once, for one action only, and expires after 60 s
+- [ ] A cashier PIN works only on a registered till of their branch
+- [ ] An offline sale with a bad or missing device signature is rejected at sync
+- [ ] Two tabs refreshing at the same moment do **not** trigger reuse detection
+- [ ] A cashier's sales still work for a full day with no internet, and sync to zero pending with no duplicates when the connection returns
+- [ ] A restore from last night's backup onto a fresh cPanel account produces a working system
+
+Write clean, commented code. Use consistent naming (snake_case in the DB and PHP arrays, camelCase in JS). **Never truncate a file.**

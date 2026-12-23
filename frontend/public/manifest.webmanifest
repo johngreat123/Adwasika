@@ -1,0 +1,14 @@
+{
+  "name": "SaaS POS Ghana",
+  "short_name": "SaaS POS",
+  "description": "Point of sale and inventory for Ghanaian shops — works online and offline.",
+  "start_url": "/pos",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F6F8F7",
+  "theme_color": "#1B7A3A",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

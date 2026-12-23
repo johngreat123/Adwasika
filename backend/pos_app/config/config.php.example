@@ -1,0 +1,239 @@
+<?php
+/**
+ * POS SaaS — configuration template.
+ *
+ * Copy to config.php in the SAME folder and fill in every value marked CHANGE_ME.
+ * Production location: /home/USER/pos_app/config/config.php  (OUTSIDE public_html).
+ * Permissions: chmod 600 config.php (owner read/write only).
+ *
+ * The app refuses to boot in production (app.env = 'production') when any value
+ * still contains "CHANGE_ME", when app.debug is true, or when a key has the wrong length.
+ *
+ * Generate secrets on your PC or in cPanel Terminal:
+ *   32-byte key (base64):  php -r "echo base64_encode(random_bytes(32)), PHP_EOL;"
+ *   Backup certificate:    see docs/DEPLOYMENT.md §10 (openssl req -x509 ...). Keep the PRIVATE key OFF the server.
+ *
+ * Never commit config.php. Only this .example file belongs in version control.
+ */
+
+declare(strict_types=1);
+
+return [
+
+    // ------------------------------------------------------------------ app
+    'app' => [
+        'name'          => 'SaaS POS Ghana',
+        'env'           => 'production',          // 'production' | 'local'
+        'debug'         => false,                 // true shows stack traces — NEVER in production
+        'url'           => 'https://pos.example.com.gh',   // SPA origin, no trailing slash
+        'api_url'       => '/api',   // API base as the browser sees it (same origin as the SPA)
+        'api_base_path' => '/api',                // where public_html/api/index.php is served
+        'timezone'      => 'Africa/Accra',
+        'locale'        => 'en-GH',
+        'currency'      => 'GHS',
+        // Paths (absolute). __DIR__ = pos_app/config
+        'root_path'     => dirname(__DIR__),
+        'storage_path'  => dirname(__DIR__) . '/storage',            // logs, private files, exports, backups
+        'log_path'      => dirname(__DIR__) . '/storage/logs',
+        'private_path'  => dirname(__DIR__) . '/storage/private',    // expense receipts, supplier docs, exports
+        'public_uploads_path' => dirname(__DIR__, 2) . '/public_html/uploads',  // logos + product images only
+        'public_uploads_url'  => '/uploads',
+        'slow_query_ms' => 500,
+        'trust_proxy_headers' => false,           // true only behind Cloudflare / a known reverse proxy
+        'trusted_proxies' => [],                  // e.g. Cloudflare ranges when the above is true
+        'max_body_bytes' => 2 * 1024 * 1024 + 65536,
+    ],
+
+    // ------------------------------------------------------------------ database
+    'db' => [
+        'host'     => 'localhost',
+        'port'     => 3306,
+        'name'     => 'CHANGE_ME_cpaneluser_pos',
+        'user'     => 'CHANGE_ME_cpaneluser_posapp',
+        'pass'     => 'CHANGE_ME',
+        'charset'  => 'utf8mb4',
+        'persistent' => false,                    // keep false on shared hosting
+    ],
+
+    // ------------------------------------------------------------------ CORS
+    // Only the app's own origin(s). Credentials are never used (bearer tokens only).
+    'cors' => [
+        'allowed_origins' => ['https://pos.example.com.gh'],
+        // Local dev example: ['http://localhost:5173', 'http://localhost']
+    ],
+
+    // ------------------------------------------------------------------ crypto keys
+    // Versioned keys: ciphertext / HMAC records store the key id, so you can rotate by
+    // adding a new id, switching 'current', and keeping the old id until data is re-encrypted.
+    'crypto' => [
+        // libsodium secretbox keys (32 bytes, base64). Encrypts SMS/payment keys, TOTP secrets, grace payloads.
+        'secretbox_keys'    => ['k1' => 'CHANGE_ME_BASE64_32_BYTES'],
+        'secretbox_current' => 'k1',
+        // Receipt verify-code HMAC keys (32 bytes, base64). sales.verify_key_id points here.
+        'receipt_hmac_keys'    => ['r1' => 'CHANGE_ME_BASE64_32_BYTES'],
+        'receipt_hmac_current' => 'r1',
+        // Hashing key for rate-limit identifiers / log pseudonyms (32 bytes, base64).
+        'pseudonym_key' => 'CHANGE_ME_BASE64_32_BYTES',
+    ],
+
+    // ------------------------------------------------------------------ auth (Section 3A)
+    'auth' => [
+        'access_ttl_seconds'          => 600,      // 10 min
+        'superadmin_access_ttl'       => 600,
+        'superadmin_absolute_hours'   => 8,
+        'impersonation_minutes'       => 30,
+        'refresh_sliding_days'        => 14,
+        'refresh_absolute_days'       => 30,
+        'pos_refresh_sliding_days'    => 30,
+        'pos_refresh_absolute_days'   => 90,
+        'refresh_grace_seconds'       => 10,
+        'proof_iat_window_seconds'    => 120,
+        'nonce_ttl_seconds'           => 300,
+        'step_up_minutes'             => 5,
+        'override_ttl_seconds'        => 60,
+        'mfa_challenge_minutes'       => 5,
+        'last_used_write_interval'    => 60,       // seconds between last_used_at writes per grant
+        'pin_min_length'              => 4,
+        'pin_max_length'              => 6,
+        'pin_kdf_iterations'          => 310000,   // offline verifier PBKDF2-SHA256
+        'pin_max_failures'            => 5,        // then 5-min wait, growing
+        'pin_alert_after'             => 10,
+        'password_min_length'         => 10,
+        'common_passwords_file'       => dirname(__DIR__) . '/resources/common-passwords.txt',
+        'apcu_cache'                  => false,    // optional; if true, max 30 s and deleted on revoke
+        'apcu_ttl_seconds'            => 30,
+        // CAPTCHA after repeated failures: 'none' | 'turnstile' | 'hcaptcha'
+        'captcha_provider'            => 'none',
+        'captcha_site_key'            => '',
+        'captcha_secret'              => '',
+        'captcha_after_failures'      => 5,
+        // One-time token lifetimes (minutes)
+        'ttl_invite_minutes'          => 7 * 24 * 60,
+        'ttl_password_reset_minutes'  => 30,
+        'ttl_verify_minutes'          => 24 * 60,
+        'ttl_signed_download_minutes' => 24 * 60,
+        'ttl_pairing_minutes'         => 15,
+        'totp_issuer'                 => 'SaaS POS Ghana',
+    ],
+
+    // ------------------------------------------------------------------ rate limits (per window)
+    'rate_limits' => [
+        'login_per_ip'        => ['limit' => 20, 'window' => 900],
+        'login_per_account'   => ['limit' => 10, 'window' => 900],
+        'otp_per_account'     => ['limit' => 5,  'window' => 300],
+        'pin_per_device'      => ['limit' => 15, 'window' => 300],
+        'invite_per_shop'     => ['limit' => 30, 'window' => 3600],
+        'password_forgot'     => ['limit' => 5,  'window' => 3600],
+        'public_receipt_ip'   => ['limit' => 60, 'window' => 60],
+        'client_errors_ip'    => ['limit' => 30, 'window' => 300],
+        'api_default_user'    => ['limit' => 600, 'window' => 60],
+        'api_default_shop'    => ['limit' => 3000, 'window' => 60],
+    ],
+
+    // ------------------------------------------------------------------ SaaS
+    'saas' => [
+        'trial_days'          => 14,
+        'grace_days'          => 3,
+        'annual_free_months'  => 2,
+        'signup_enabled'      => true,
+        'super_admin_alert_email' => 'CHANGE_ME@example.com',
+        'super_admin_alert_phone' => '',          // 233XXXXXXXXX (optional SMS alerts)
+    ],
+
+    // ------------------------------------------------------------------ payments
+    'payments' => [
+        'default_gateway' => 'mock',               // 'mock' | 'paystack' | 'hubtel'
+        'webhook_max_age_seconds' => 600,
+        'mock' => [
+            'enabled'        => true,              // MUST be false in production once a real gateway is live
+            'webhook_secret' => 'CHANGE_ME_RANDOM_STRING',
+        ],
+        'paystack' => [
+            'public_key' => '',
+            'secret_key' => '',                    // also used for HMAC-SHA512 webhook signature
+            'base_url'   => 'https://api.paystack.co',
+            'callback_url' => 'https://pos.example.com.gh/billing/callback',
+        ],
+        'hubtel' => [
+            'client_id'     => '',
+            'client_secret' => '',
+            'merchant_account' => '',
+            'base_url'      => 'https://payproxyapi.hubtel.com',
+            'callback_url'  => 'https://pos.example.com.gh/api/v1/webhooks/hubtel',
+            'webhook_secret' => '',
+        ],
+    ],
+
+    // ------------------------------------------------------------------ SMS
+    'sms' => [
+        'default_provider' => 'mock',             // 'mock' | 'smsonlinegh'
+        'mock_log_file'    => dirname(__DIR__) . '/storage/logs/sms-mock.log',
+        'smsonlinegh' => [
+            'base_url'  => 'https://api.smsonlinegh.com/v5',
+            'api_key'   => '',                    // platform key; shops may set their own (encrypted in settings)
+            'default_sender_id' => 'SaaSPOS',     // max 11 chars, must be registered with the provider
+            'delivery_report_secret' => 'CHANGE_ME_RANDOM_STRING',
+        ],
+        'receipt_max_segments' => 2,
+        'public_receipt_base_url' => 'https://pos.example.com.gh/r/',
+    ],
+
+    // ------------------------------------------------------------------ e-mail (PHP mail() via cPanel exim)
+    'mail' => [
+        'transport'  => 'mail',                   // 'mail' | 'log' (dev: writes to storage/logs/mail.log)
+        'from_email' => 'no-reply@example.com.gh',
+        'from_name'  => 'SaaS POS Ghana',
+    ],
+
+    // ------------------------------------------------------------------ uploads
+    'uploads' => [
+        'max_bytes'       => 2 * 1024 * 1024,
+        'allowed_images'  => ['image/jpeg', 'image/png', 'image/webp'],
+        'allowed_private' => ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+        'max_dimension'   => 1200,
+        'output_format'   => 'webp',              // falls back to jpeg when GD lacks WebP
+    ],
+
+    // ------------------------------------------------------------------ jobs / cron
+    'jobs' => [
+        'max_runtime_seconds'   => 50,            // one cron tick per minute
+        'lock_ttl_seconds'      => 120,
+        'outbox_batch'          => 20,
+        'outbox_backoff_seconds'=> [60, 300, 1800, 7200, 43200],
+        'heartbeat_stale_minutes' => 5,
+        'cleanup_keep_revoked_grants_days' => 90,
+        'idempotency_ttl_hours' => 72,
+        'heartbeats_keep_days'  => 7,
+    ],
+
+    // ------------------------------------------------------------------ backups
+    'backup' => [
+        'enabled'        => true,
+        'dir'            => dirname(__DIR__) . '/storage/backups',
+        'mysqldump_path' => 'mysqldump',          // full path if not on PATH, e.g. /usr/bin/mysqldump
+        // PEM certificate of the backup recipient (PUBLIC part only). Private key stays OFF the server.
+        'recipient_cert' => dirname(__DIR__) . '/config/backup-recipient.crt',
+        'keep_daily'     => 7,
+        'keep_weekly'    => 4,
+        'keep_monthly'   => 6,
+        'include_uploads'=> true,
+        // Off-site copy: 'none' | 's3' | 'ftps' | 'email'
+        'offsite' => [
+            'driver' => 'none',
+            's3'    => ['endpoint' => '', 'region' => '', 'bucket' => '', 'access_key' => '', 'secret_key' => '', 'prefix' => 'pos-backups/'],
+            'ftps'  => ['host' => '', 'port' => 21, 'user' => '', 'pass' => '', 'dir' => '/pos-backups'],
+            'email' => ['to' => '', 'max_mb' => 20],
+        ],
+    ],
+
+    // ------------------------------------------------------------------ maintenance & health
+    'maintenance' => [
+        'enabled'       => false,                 // also toggled from Super Admin (platform_settings)
+        'retry_after'   => 600,
+        'allow_ips'     => [],                    // operator IPs that bypass maintenance mode
+    ],
+    'health' => [
+        'token' => 'CHANGE_ME_RANDOM_STRING',     // uptime monitor: GET /api/v1/health?token=... for detailed output
+        'disk_warn_percent' => 85,
+    ],
+];

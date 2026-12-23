@@ -1,0 +1,61 @@
+# =============================================================================
+#  public_html/api/.htaccess — API front controller
+#  Only index.php is reachable. All code lives in ~/pos_app (outside web root).
+# =============================================================================
+
+Options -Indexes -MultiViews
+DirectoryIndex index.php
+
+# Reject oversized bodies early (2 MB upload + JSON overhead). PHP enforces it as well.
+LimitRequestBody 3145728
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Some CGI / PHP-FPM setups strip the Authorization header: pass it through.
+    RewriteCond %{HTTP:Authorization} .+
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Force HTTPS (except local dev). 308 keeps the method and body (POST stays POST).
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=308,L]
+
+    # Send everything to the front controller.
+    RewriteRule ^index\.php$ - [L]
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>
+
+# Fallback for hosts where the rewrite above does not populate the variable.
+<IfModule mod_setenvif.c>
+    SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
+# Nothing but index.php may execute or be served from this folder.
+<FilesMatch "\.(?i:php[0-9]?|phtml|phar|inc|ini|log|sql|json|md|txt|bak|sh)$">
+    Require all denied
+</FilesMatch>
+<Files "index.php">
+    Require all granted
+</Files>
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    # PHP sets Cache-Control / ETag per endpoint; these are the defensive baseline.
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    Header always set Cross-Origin-Resource-Policy "same-origin"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" "expr=%{HTTPS} == 'on'"
+    Header always unset X-Powered-By
+    Header unset X-Powered-By
+</IfModule>
+
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE application/json text/csv
+</IfModule>
