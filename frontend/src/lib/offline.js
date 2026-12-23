@@ -126,6 +126,10 @@ export const catalog = {
   tax: () => mem.tax,
   byCode: (code) => { const id = mem.byCode.get(String(code || '').trim().toUpperCase()); return id ? mem.byId.get(id) : null; },
   byId: (id) => mem.byId.get(id) || null,
+  /** Every product on this till, by name (for the tap-to-add product grid). */
+  all: () => [...mem.byId.values()].sort((a, b) => a.name.localeCompare(b.name)),
+  /** Category names that have at least one product, by name. */
+  categories: () => [...new Set([...mem.byId.values()].map((p) => p.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
   search(q, limit = 12) {
     const s = String(q || '').trim().toLowerCase();
     if (!s) return [];

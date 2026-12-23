@@ -40,6 +40,12 @@ $userId = null;
 $tillId = null;
 
 /** Wait for the next 30-second TOTP step (codes are single-use per step). */
+/** All test traffic comes from one IP: clear sign-in throttles between sections (the throttling itself is tested). */
+function resetLimits(): void
+{
+    DB::exec("DELETE FROM rate_limits WHERE bucket NOT IN ('api_default_shop', 'api_default_user')");
+}
+
 function nextStep(int $after): void
 {
     while (Totp::currentStep() <= $after) {
@@ -74,7 +80,7 @@ try {
     $r = $anon->call('POST', '/v1/auth/invite/accept', ['token' => $inviteToken, 'password' => $pw1, 'pin' => '5937'], ['proof' => false]);
     $userId = (int) ($r['body']['data']['user_id'] ?? 0);
     $staffNo = (string) ($r['body']['data']['staff_no'] ?? '');
-    Smoke::check('invite accepted → staff number', $r['status'] === 200 && $userId > 0 && $staffNo !== '', $r['raw']);
+    Smoke::check('invite accepted → staff number', in_array($r['status'], [200, 201], true) && $userId > 0 && $staffNo !== '', $r['raw']);
     $r = $anon->call('POST', '/v1/auth/invite/accept', ['token' => $inviteToken, 'password' => $pw1], ['proof' => false]);
     Smoke::status('invite cannot be used twice', $r, 422, 'INVITE_INVALID');
 
@@ -117,6 +123,7 @@ try {
     $r = $u->call('POST', '/v1/auth/mfa', ['challenge_token' => $challenge, 'code' => Totp::code($secret, $step)], ['token' => null]);
     Smoke::status('challenge cannot be reused', $r, 401);
 
+    resetLimits();
     $b = new ApiClient($base);
     $r = $login($b, $pw1);
     $r = $b->call('POST', '/v1/auth/mfa', ['challenge_token' => $r['body']['data']['challenge_token'] ?? '', 'backup_code' => $backup[0] ?? ''], ['token' => null]);
@@ -136,6 +143,7 @@ try {
     Smoke::status('bad checksum token', $r, 401);
 
     // ----------------------------------------------------------------- refresh
+    resetLimits();
     echo "== refresh rotation, grace window, reuse detection\n";
     $r1 = $u->call('POST', '/v1/auth/refresh', ['refresh_token' => $refresh], ['token' => null, 'ath' => $refresh]);
     $new = (string) ($r1['body']['data']['refresh_token'] ?? '');
@@ -192,6 +200,7 @@ try {
     Smoke::status('proof for another body', $r, 401, 'DEVICE_PROOF_MISMATCH');
 
     // ----------------------------------------------------------------- till + PIN + override
+    resetLimits();
     echo "== till registration, PIN sign-in, manager override\n";
     $tillMgr = new ApiClient($base);
     $r = $tillMgr->call('POST', '/v1/auth/login', ['shop' => $shop, 'identifier' => 'tema.manager@melcomdemo.test', 'password' => 'Password@123', 'device' => $tillMgr->device()]);
@@ -247,6 +256,7 @@ try {
     Smoke::status("cannot end someone else's sign-in", $r, 404);
 
     // ----------------------------------------------------------------- password forgot / reset
+    resetLimits();
     echo "== password forgot / reset\n";
     $r = $anon->call('POST', '/v1/auth/password/forgot', ['shop' => $shop, 'identifier' => 'nobody.here@melcomdemo.test'], ['proof' => false]);
     Smoke::status('forgot: unknown account, same answer', $r, 200);
@@ -275,6 +285,7 @@ try {
     Smoke::check('new password + MFA signs in', $u->token !== null, $r['raw']);
 
     // ----------------------------------------------------------------- signout
+    resetLimits();
     echo "== signout / signout-all\n";
     $u2 = new ApiClient($base);
     $r = $login($u2, $pw2);

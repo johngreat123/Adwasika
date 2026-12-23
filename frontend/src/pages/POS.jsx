@@ -141,6 +141,7 @@ export default function POS() {
   const [customer, setCustomer] = useState(null);
   const [clientUuid, setClientUuid] = useState(uuid);
   const [selected, setSelected] = useState(null);
+  const [showTaxes, setShowTaxes] = useState(false);
   const tax = catState.tax || catalog.tax();
   const priced = useMemo(() => priceCart(cart, tax, cartDiscount), [cart, tax, cartDiscount]);
   const total = priced.totals.total;
@@ -224,7 +225,8 @@ export default function POS() {
   useEffect(() => {
     const onKey = (e) => {
       if (locked || cameraOpen || payOpen || receipt || override || shiftModal || heldOpen || outboxOpen || discountFor || customerOpen) return;
-      if (e.key === 'F2') { e.preventDefault(); if (cart.length) setPayOpen(true); }
+      if (e.key === 'F2') { e.preventDefault(); if (cart.length) setPayOpen('cash'); }
+      if (e.key === 'F3') { e.preventDefault(); if (cart.length) setPayOpen('momo'); }
       if (e.key === 'F4') { e.preventDefault(); if (cart.length && !offline && can('pos.hold')) park(); }
       if (e.key === 'F8') { e.preventDefault(); newSale(); focusCode(); }
       const typing = document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
@@ -486,48 +488,55 @@ export default function POS() {
       )}
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
-        {/* ---------- left: entry + cart */}
-        <section className="flex min-h-0 flex-1 flex-col rounded-xl bg-white shadow-sm">
-          <form onSubmit={submitEntry} className="relative flex gap-2 border-b border-gray-100 p-3">
-            <div className="relative flex-1">
-              <Icon name="products" className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
-              <input
-                ref={codeRef}
-                autoFocus
-                value={entry}
-                onChange={(e) => { setEntry(e.target.value); setScanError(null); }}
-                placeholder="Scan barcode or type product code / name — e.g. 3*MEL-0001"
-                className="h-12 w-full rounded-lg border border-gray-300 pl-11 pr-3 text-base focus:border-brand focus:ring-2 focus:ring-brand-200"
-                aria-label="Product code"
-                disabled={blockedByShift}
-              />
-              {results.length > 0 && (
-                <ul className="absolute z-20 mt-1 max-h-80 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg">
-                  {results.map((p) => (
-                    <li key={p.id}>
-                      <button type="button" onClick={() => { addProduct(p, Number(entryQty) || 1); setEntry(''); setEntryQty('1'); focusCode(); }}
-                        className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-brand-50">
-                        <span>
-                          <span className="block font-medium text-gray-900">{p.name}</span>
-                          <span className="text-xs text-gray-500">{p.sku}{p.barcode && p.barcode !== p.sku ? ` · ${p.barcode}` : ''}{p.stock !== undefined ? ` · ${fmtQty(p.stock)} in stock` : ''}</span>
-                        </span>
-                        <span className="font-semibold">{cedis(p.sell_price)}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+        {/* ---------- left: scanner + product grid */}
+        <section className="flex min-h-0 flex-1 flex-col gap-3">
+          <div className="rounded-2xl bg-white shadow-sm">
+            <form onSubmit={submitEntry} className="relative flex gap-2 p-3">
+              <div className="relative flex-1">
+                <Icon name="products" className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
+                <input
+                  ref={codeRef}
+                  autoFocus
+                  value={entry}
+                  onChange={(e) => { setEntry(e.target.value); setScanError(null); }}
+                  placeholder="Scan barcode or type code / name — e.g. 3*MEL-0001"
+                  className="h-12 w-full rounded-xl border border-gray-300 bg-gray-50 pl-11 pr-3 text-base focus:border-brand focus:bg-white focus:ring-2 focus:ring-brand-200"
+                  aria-label="Product code"
+                  disabled={blockedByShift}
+                />
+                {results.length > 0 && (
+                  <ul className="absolute z-20 mt-1 max-h-80 w-full overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-lg">
+                    {results.map((p) => (
+                      <li key={p.id}>
+                        <button type="button" onClick={() => { addProduct(p, Number(entryQty) || 1); setEntry(''); setEntryQty('1'); focusCode(); }}
+                          className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-brand-50">
+                          <span>
+                            <span className="block font-medium text-gray-900">{p.name}</span>
+                            <span className="text-xs text-gray-500">{p.sku}{p.barcode && p.barcode !== p.sku ? ` · ${p.barcode}` : ''}{p.stock !== undefined ? ` · ${fmtQty(p.stock)} in stock` : ''}</span>
+                          </span>
+                          <span className="font-semibold">{cedis(p.sell_price)}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <input value={entryQty} onChange={(e) => setEntryQty(e.target.value.replace(/[^\d.]/g, ''))} className="h-12 w-20 rounded-xl border border-gray-300 text-center text-base font-semibold" aria-label="Quantity" title="Quantity for the next item" disabled={blockedByShift} />
+              {cameraScanSupported() && (
+                <Button type="button" size="lg" variant="outline" disabled={blockedByShift} onClick={() => setCameraOpen(true)} title="Scan with the camera" aria-label="Scan with the camera"><Icon name="camera" className="h-5 w-5" /></Button>
               )}
-            </div>
-            <input value={entryQty} onChange={(e) => setEntryQty(e.target.value.replace(/[^\d.]/g, ''))} className="h-12 w-20 rounded-lg border border-gray-300 text-center text-base" aria-label="Quantity" title="Quantity" disabled={blockedByShift} />
-            {cameraScanSupported() && (
-              <Button type="button" size="lg" variant="outline" disabled={blockedByShift} onClick={() => setCameraOpen(true)} title="Scan with the camera" aria-label="Scan with the camera"><Icon name="camera" className="h-5 w-5" /></Button>
+              <Button type="submit" size="lg" disabled={blockedByShift}>Add</Button>
+            </form>
+            {(scanError || catState.error) && (
+              <div className="space-y-2 px-3 pb-3">
+                {scanError && <Alert>{scanError}</Alert>}
+                {catState.error && <Alert tone="gold">{catState.error}</Alert>}
+              </div>
             )}
-            <Button type="submit" size="lg" disabled={blockedByShift}>Add</Button>
-          </form>
-          {scanError && <Alert className="mx-3 mt-2">{scanError}</Alert>}
-          {catState.error && <Alert tone="gold" className="mx-3 mt-2">{catState.error}</Alert>}
+          </div>
+
           {needsShift && shift && shiftTimeOver && (
-            <div className={cx('mt-2 rounded-lg p-3 text-sm', timeUpPending ? 'bg-amber-50 text-amber-900' : 'bg-red-50 text-red-800')}>
+            <div className={cx('rounded-xl p-3 text-sm', timeUpPending ? 'bg-amber-50 text-amber-900' : 'bg-red-50 text-red-800')}>
               {timeUpPending
                 ? <>Shift time is over. Finish this customer — you will be signed out after this sale.</>
                 : <>Your {schedule.name ? schedule.name + ' ' : ''}shift time ended at {new Date(schedule.end).toLocaleTimeString('en-GH', { hour: '2-digit', minute: '2-digit', hour12: false })}. Count the drawer and close the shift, or ask a manager to extend it.</>}
@@ -540,107 +549,108 @@ export default function POS() {
             </div>
           )}
           {blockedByShift && !shift && (
-            <div className="m-3 rounded-lg border border-accent/40 bg-amber-50 p-4 text-sm text-amber-900">
+            <div className="rounded-xl border border-accent/40 bg-amber-50 p-4 text-sm text-amber-900">
               Count your opening float and open a shift before selling.
               <Button size="sm" variant="accent" className="ml-3" onClick={() => setShiftModal('open')}>Open shift</Button>
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {catState.loading && !cart.length && <div className="grid place-items-center p-10 text-brand"><Spinner className="h-6 w-6" /></div>}
-            {!cart.length && !catState.loading && (
-              <div className="grid h-full place-items-center p-10 text-center text-gray-400">
+          <ProductGrid version={catState} loading={catState.loading} disabled={blockedByShift}
+            onPick={(p) => { addProduct(p, Number(entryQty) || 1); setEntryQty('1'); focusCode(); }} />
+        </section>
+
+        {/* ---------- right: the current sale */}
+        <aside className="flex min-h-0 w-full flex-col overflow-hidden rounded-2xl bg-white shadow-sm lg:w-[26rem] xl:w-[28rem]">
+          <div className="flex items-center justify-between gap-2 border-b border-gray-100 px-4 py-3">
+            <div>
+              <p className="text-base font-bold text-gray-900">Current sale</p>
+              <p className="text-xs text-gray-500">{cart.length ? `${cart.length} line${cart.length === 1 ? '' : 's'} · ${fmtQty(qtyStr(itemCount))} items` : 'Empty'}{location ? ` · ${location.name}` : ''}</p>
+            </div>
+            {can('customer.view') && (customer ? (
+              <div className="flex max-w-[55%] items-center gap-2 rounded-full bg-brand-50 py-1 pl-3 pr-1 text-sm">
+                <span className="truncate font-semibold text-brand-800" title={customer.name}>{customer.name}</span>
+                <button type="button" onClick={() => setCustomer(null)} className="rounded-full p-1 text-brand-700 hover:bg-brand-100" aria-label="Remove customer"><Icon name="x" className="h-3.5 w-3.5" /></button>
+              </div>
+            ) : (
+              <button type="button" disabled={offline} onClick={() => setCustomerOpen(true)} title={offline ? 'Customers need the internet' : ''}
+                className="flex items-center gap-1.5 rounded-full border border-brand-200 px-3 py-1.5 text-sm font-semibold text-brand hover:bg-brand-50 disabled:border-gray-200 disabled:text-gray-400">
+                <Icon name="customers" className="h-4 w-4" /> {atWarehouse ? 'Customer' : 'Loyalty'}
+              </button>
+            ))}
+          </div>
+          {customer && atWarehouse && customer.credit_limit > 0 && (
+            <p className="border-b border-gray-100 bg-gray-50 px-4 py-1.5 text-xs text-gray-600">Owes {cedis(customer.debt_balance)} of {cedis(customer.credit_limit)} credit limit</p>
+          )}
+
+          <div className="min-h-[8rem] flex-1 overflow-y-auto">
+            {!cart.length && (
+              <div className="grid h-full place-items-center p-8 text-center text-gray-400">
                 <div>
-                  <Icon name="pos" className="mx-auto h-12 w-12" />
-                  <p className="mt-2">Scan the first item to start a sale.</p>
-                  <p className="text-xs">F2 pay · F4 park · F8 new sale · + / − / Delete on the selected line</p>
+                  <Icon name="pos" className="mx-auto h-10 w-10" />
+                  <p className="mt-2 text-sm">Scan an item or tap a product.</p>
+                  <p className="mt-1 text-xs">F2 cash · F3 MoMo · F4 park · F8 new sale · + / − / Delete on the selected line</p>
                 </div>
               </div>
             )}
             {cart.length > 0 && (
-              <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-gray-50 text-left text-xs uppercase text-gray-500">
-                  <tr><th className="px-3 py-2">Item</th><th className="px-2 py-2 text-center">Qty</th><th className="px-2 py-2 text-right">Price</th><th className="px-2 py-2 text-right">Total</th><th className="w-24 px-2 py-2" /></tr>
-                </thead>
-                <tbody>
-                  {cart.map((l, i) => {
-                    const pl = priced.lines[i] || {};
-                    const short = l.stock !== undefined && Number(l.stock) < Number(l.qty);
-                    return (
-                      <tr key={l.key} onClick={() => setSelected(l.key)} className={cx('cursor-pointer border-t border-gray-100', selected === l.key && 'bg-brand-50')}>
-                        <td className="px-3 py-2">
-                          <p className="font-medium text-gray-900">{l.name}</p>
+              <ul className="divide-y divide-gray-100">
+                {cart.map((l, i) => {
+                  const pl = priced.lines[i] || {};
+                  const short = l.stock !== undefined && Number(l.stock) < Number(l.qty);
+                  return (
+                    <li key={l.key} onClick={() => setSelected(l.key)} className={cx('cursor-pointer px-4 py-2.5', selected === l.key ? 'bg-brand-50' : 'hover:bg-gray-50')}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-gray-900">{l.name}</p>
                           <p className="text-xs text-gray-500">
-                            {l.sku}
-                            {short && <span className="ml-2 font-semibold text-red-600">only {fmtQty(l.stock)} in stock</span>}
-                            {l.discount && <span className="ml-2 font-semibold text-accent">−{l.discount.type === 'percent' ? `${l.discount.value}%` : `₵${l.discount.value}`}</span>}
+                            {cedis(l.unit_price)} × {fmtQty(l.qty)}{l.unit && l.unit !== 'each' ? ` ${l.unit}` : ''} · {l.sku}
+                            {short && <span className="ml-1 font-semibold text-red-600">· only {fmtQty(l.stock)} in stock</span>}
+                            {l.discount && <span className="ml-1 font-semibold text-accent-700">· −{l.discount.type === 'percent' ? `${l.discount.value}%` : `₵${l.discount.value}`}</span>}
                           </p>
-                        </td>
-                        <td className="px-2 py-2">
-                          <div className="flex items-center justify-center gap-1">
-                            <button type="button" onClick={(e) => { e.stopPropagation(); setQty(l.key, Number(l.qty) - 1); }} className="h-8 w-8 rounded-lg border border-gray-300 text-lg leading-none hover:bg-gray-50" aria-label="Less">−</button>
-                            <input
-                              value={Number(l.qty)}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => { const v = Number(e.target.value.replace(/[^\d.]/g, '')); if (v > 0) setQty(l.key, v); }}
-                              className="h-8 w-14 rounded-lg border border-gray-300 text-center"
-                              aria-label={`Quantity of ${l.name}`}
-                            />
-                            <button type="button" onClick={(e) => { e.stopPropagation(); setQty(l.key, Number(l.qty) + 1); }} className="h-8 w-8 rounded-lg border border-gray-300 text-lg leading-none hover:bg-gray-50" aria-label="More">+</button>
-                          </div>
-                        </td>
-                        <td className="px-2 py-2 text-right">{cedis(l.unit_price)}</td>
-                        <td className="px-2 py-2 text-right font-semibold">{cedis(pl.total)}</td>
-                        <td className="px-2 py-2 text-right">
+                        </div>
+                        <p className="shrink-0 font-bold tabular-nums text-gray-900">{cedis(pl.total)}</p>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between">
+                        <div className="flex items-center gap-1">
+                          <button type="button" onClick={(e) => { e.stopPropagation(); setQty(l.key, Number(l.qty) - 1); }} className="h-8 w-8 rounded-lg border border-gray-300 bg-white text-lg leading-none hover:bg-gray-50" aria-label="Less">−</button>
+                          <input
+                            value={Number(l.qty)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => { const v = Number(e.target.value.replace(/[^\d.]/g, '')); if (v > 0) setQty(l.key, v); }}
+                            className="h-8 w-14 rounded-lg border border-gray-300 text-center font-semibold"
+                            aria-label={`Quantity of ${l.name}`}
+                          />
+                          <button type="button" onClick={(e) => { e.stopPropagation(); setQty(l.key, Number(l.qty) + 1); }} className="h-8 w-8 rounded-lg border border-gray-300 bg-white text-lg leading-none hover:bg-gray-50" aria-label="More">+</button>
+                        </div>
+                        <div className="flex items-center gap-1">
                           {can('pos.discount') && l.allow_discount && (
-                            <button type="button" onClick={(e) => { e.stopPropagation(); setDiscountFor(l.key); }} className="mr-1 rounded p-1 text-gray-500 hover:bg-gray-100" title="Discount"><Icon name="tag" className="h-4 w-4" /></button>
+                            <button type="button" onClick={(e) => { e.stopPropagation(); setDiscountFor(l.key); }} className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100" title="Discount this line"><Icon name="tag" className="h-4 w-4" /></button>
                           )}
-                          <button type="button" onClick={(e) => { e.stopPropagation(); removeLine(l.key); }} className="rounded p-1 text-red-600 hover:bg-red-50" title="Remove"><Icon name="x" className="h-4 w-4" /></button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          <button type="button" onClick={(e) => { e.stopPropagation(); removeLine(l.key); }} className="rounded-lg p-1.5 text-red-600 hover:bg-red-50" title="Remove"><Icon name="x" className="h-4 w-4" /></button>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
-        </section>
 
-        {/* ---------- right: customer, totals, actions */}
-        <aside className="flex w-full flex-col gap-3 lg:w-96">
-          {can('customer.view') && (
-            <div className="rounded-xl bg-white p-3 shadow-sm">
-              {customer ? (
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-xs uppercase text-gray-500">Customer</p>
-                    <p className="font-semibold">{customer.name}</p>
-                    <p className="text-xs text-gray-500">
-                      {customer.phone_display || ''}
-                      {atWarehouse && customer.credit_limit > 0 && ` · owes ${cedis(customer.debt_balance)} of ${cedis(customer.credit_limit)} limit`}
-                    </p>
-                  </div>
-                  <button type="button" onClick={() => setCustomer(null)} className="rounded p-1 text-gray-500 hover:bg-gray-100" aria-label="Remove customer"><Icon name="x" className="h-4 w-4" /></button>
-                </div>
-              ) : (
-                <button type="button" disabled={offline} onClick={() => setCustomerOpen(true)} className="flex w-full items-center gap-2 text-sm font-semibold text-brand disabled:text-gray-400">
-                  <Icon name="customers" className="h-5 w-5" />
-                  {atWarehouse ? 'Add customer (needed for credit)' : 'Add customer (loyalty points)'}
-                  {offline && <span className="text-xs font-normal">— online only</span>}
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="rounded-xl bg-white p-4 shadow-sm">
-            <Row label={`Subtotal (${fmtQty(qtyStr(itemCount))} items)`} value={cedis(priced.totals.subtotal)} />
-            {priced.totals.discount_total > 0 && <Row label="Discount" value={`−${cedis(priced.totals.discount_total)}`} tone="text-accent" />}
-            {priced.taxes.filter((t) => t.tax > 0).map((t) => (
-              <Row key={t.component_id} small label={`${t.code} ${(t.rate_ppm / 10000).toString()}%${tax && tax.prices_include_tax !== false ? ' (incl.)' : ''}`} value={cedis(t.tax)} />
+          <div className="border-t border-gray-100 bg-gray-50/70 px-4 py-3">
+            <Row label="Subtotal" value={cedis(priced.totals.subtotal)} />
+            {priced.totals.discount_total > 0 && <Row label="Discount" value={`−${cedis(priced.totals.discount_total)}`} tone="text-accent-700" />}
+            {priced.taxes.some((t) => t.tax > 0) && (
+              <button type="button" onClick={() => setShowTaxes((v) => !v)} className="w-full" aria-expanded={showTaxes}>
+                <Row small label={`${tax && tax.prices_include_tax !== false ? 'Tax included' : 'Tax'} ${showTaxes ? '▴' : '▾'}`}
+                  value={cedis(priced.taxes.reduce((s, t) => s + t.tax, 0))} />
+              </button>
+            )}
+            {showTaxes && priced.taxes.filter((t) => t.tax > 0).map((t) => (
+              <Row key={t.component_id} small label={`· ${t.code} ${(t.rate_ppm / 10000).toString()}%`} value={cedis(t.tax)} />
             ))}
-            <div className="mt-2 flex items-end justify-between border-t border-gray-100 pt-3">
-              <span className="text-sm font-semibold uppercase text-gray-500">Total</span>
-              <span className="text-4xl font-extrabold text-gray-900">{cedis(total)}</span>
+            <div className="mt-2 flex items-end justify-between rounded-xl bg-brand px-4 py-3 text-white">
+              <span className="text-sm font-semibold uppercase tracking-wide text-white/80">Total</span>
+              <span className="text-4xl font-extrabold tabular-nums">{cedis(total)}</span>
             </div>
             {can('pos.discount') && cart.length > 0 && (
               <button type="button" onClick={() => setDiscountFor('cart')} className="mt-2 text-sm font-semibold text-brand hover:underline">
@@ -649,23 +659,38 @@ export default function POS() {
             )}
           </div>
 
-          <Button size="lg" className="h-16 text-xl" disabled={!cart.length || blockedByShift || total <= 0} onClick={() => setPayOpen(true)}>
-            Pay {cart.length ? cedis(total) : ''} <span className="text-sm font-normal opacity-80">F2</span>
-          </Button>
-          <div className="grid grid-cols-3 gap-2">
-            <Button variant="outline" disabled={!cart.length || offline || !can('pos.hold')} onClick={park} title={offline ? 'Parking needs the internet' : 'Park this sale (F4)'}>Park</Button>
-            <Button variant="outline" disabled={offline || !can('pos.hold')} onClick={() => setHeldOpen(true)}>Parked</Button>
-            <Button variant="outline" disabled={!cart.length} onClick={() => { if (window.confirm('Clear this sale?')) newSale(); focusCode(); }}>Clear</Button>
-          </div>
-          <div className="rounded-xl bg-white p-3 text-xs text-gray-500 shadow-sm">
-            Catalogue: {net.catalogCount} products{net.catalogAt ? ` · updated ${dateTime(net.catalogAt)}` : ''}
-            <button type="button" onClick={loadCatalog} disabled={offline} className="ml-2 font-semibold text-brand disabled:text-gray-400">Refresh</button>
+          <div className="space-y-2 px-4 pb-4 pt-1">
+            {atWarehouse ? (
+              <Button size="lg" className="h-14 w-full text-lg" disabled={!cart.length || blockedByShift || total <= 0} onClick={() => setPayOpen('cash')}>
+                Take payment <span className="ml-2 text-sm font-normal opacity-80">F2</span>
+              </Button>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" disabled={!cart.length || blockedByShift || total <= 0} onClick={() => setPayOpen('cash')}
+                  className="flex h-16 flex-col items-center justify-center rounded-xl bg-brand text-white shadow-sm hover:bg-brand-700 disabled:opacity-40">
+                  <span className="text-lg font-bold">Cash</span><span className="text-xs opacity-80">F2</span>
+                </button>
+                <button type="button" disabled={!cart.length || blockedByShift || total <= 0} onClick={() => setPayOpen('momo')}
+                  className="flex h-16 flex-col items-center justify-center rounded-xl bg-accent text-gray-900 shadow-sm hover:bg-accent-300 disabled:opacity-40">
+                  <span className="text-lg font-bold">MoMo</span><span className="text-xs opacity-70">F3</span>
+                </button>
+              </div>
+            )}
+            <div className="grid grid-cols-3 gap-2">
+              <Button variant="outline" disabled={!cart.length || offline || !can('pos.hold')} onClick={park} title={offline ? 'Parking needs the internet' : 'Park this sale (F4)'}>Park</Button>
+              <Button variant="outline" disabled={offline || !can('pos.hold')} onClick={() => setHeldOpen(true)}>Parked</Button>
+              <Button variant="outline" disabled={!cart.length} onClick={() => { if (window.confirm('Clear this sale?')) newSale(); focusCode(); }}>Clear</Button>
+            </div>
+            <p className="text-center text-[11px] text-gray-400">
+              Catalogue: {net.catalogCount} products{net.catalogAt ? ` · ${dateTime(net.catalogAt)}` : ''}
+              <button type="button" onClick={loadCatalog} disabled={offline} className="ml-2 font-semibold text-brand disabled:text-gray-400">Refresh</button>
+            </p>
           </div>
         </aside>
       </div>
 
       {/* ---------- modals */}
-      <PayModal open={payOpen} onClose={() => setPayOpen(false)} total={total} methods={methods} customer={customer} atWarehouse={atWarehouse} offline={offline}
+      <PayModal open={Boolean(payOpen)} initialMethod={typeof payOpen === 'string' ? payOpen : 'cash'} onClose={() => setPayOpen(false)} total={total} methods={methods} customer={customer} atWarehouse={atWarehouse} offline={offline}
         onPay={async (payments) => { try { await submitSale(payments); } catch (e) { toast.error(e.message); } }} />
 
       <ManagerOverride
@@ -723,6 +748,75 @@ export default function POS() {
   );
 }
 
+// Tile colours per category (brand green / gold family and calm neutrals), picked by name so a
+// category keeps its colour on every till.
+const TILE_TONES = [
+  'bg-brand-50 text-brand-800', 'bg-accent-50 text-accent-700', 'bg-sky-50 text-sky-800', 'bg-rose-50 text-rose-800',
+  'bg-violet-50 text-violet-800', 'bg-teal-50 text-teal-800', 'bg-orange-50 text-orange-800', 'bg-slate-100 text-slate-700',
+];
+const toneFor = (s) => TILE_TONES[[...String(s || '')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % TILE_TONES.length];
+const initials = (name) => String(name || '?').split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+
+/** Tap-to-add product grid with category tabs (works offline from the till's catalogue). */
+function ProductGrid({ version, loading, disabled, onPick }) {
+  const [cat, setCat] = useState('');
+  const [filter, setFilter] = useState('');
+  const products = useMemo(() => catalog.all(), [version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const categories = useMemo(() => catalog.categories(), [version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => {
+    const f = filter.trim().toLowerCase();
+    return products.filter((p) => (!cat || p.category === cat) && (!f || p.name.toLowerCase().includes(f) || (p.sku || '').toLowerCase().includes(f)));
+  }, [products, cat, filter]);
+  const chip = (value, label, count) => (
+    <button key={value || 'all'} type="button" onClick={() => setCat(value)}
+      className={cx('shrink-0 rounded-full border px-3.5 py-1.5 text-sm font-semibold transition', cat === value ? 'border-brand bg-brand text-white' : 'border-gray-200 bg-white text-gray-700 hover:border-brand-200 hover:bg-brand-50')}>
+      {label}<span className={cx('ml-1.5 text-xs', cat === value ? 'text-white/80' : 'text-gray-400')}>{count}</span>
+    </button>
+  );
+  return (
+    <div className="flex min-h-[16rem] flex-1 flex-col rounded-2xl bg-white shadow-sm">
+      <div className="flex items-center gap-2 border-b border-gray-100 px-3 py-2.5">
+        <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-0.5">
+          {chip('', 'All', products.length)}
+          {categories.map((c) => chip(c, c, products.filter((p) => p.category === c).length))}
+        </div>
+        <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter…" aria-label="Filter products"
+          className="hidden h-9 w-36 rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm focus:border-brand focus:bg-white md:block" />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        {loading && !products.length && <div className="grid place-items-center p-10 text-brand"><Spinner className="h-6 w-6" /></div>}
+        {!loading && !shown.length && <p className="p-8 text-center text-sm text-gray-400">{products.length ? 'No products in this view.' : 'The catalogue is empty on this till. Press Refresh when online.'}</p>}
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+          {shown.map((p) => {
+            const stock = p.stock !== undefined && p.stock !== null ? Number(p.stock) : null;
+            const out = stock !== null && stock <= 0;
+            const low = stock !== null && !out && stock <= Math.max(Number(p.reorder_level) || 0, 5);
+            return (
+              <button key={p.id} type="button" disabled={disabled} onClick={() => onPick(p)}
+                className={cx('group flex flex-col rounded-xl border bg-white p-2.5 text-left transition hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-md active:translate-y-0 disabled:opacity-50',
+                  out ? 'border-red-100' : 'border-gray-200')}>
+                <div className="flex items-start justify-between gap-2">
+                  <span className={cx('grid h-10 w-10 shrink-0 place-items-center rounded-lg text-sm font-extrabold', toneFor(p.category))}>{initials(p.name)}</span>
+                  {stock !== null && (
+                    <span className={cx('rounded-full px-2 py-0.5 text-[11px] font-semibold', out ? 'bg-red-50 text-red-700' : low ? 'bg-accent-50 text-accent-700' : 'bg-brand-50 text-brand-700')}>
+                      {out ? 'Out' : low ? `Low · ${fmtQty(stock)}` : fmtQty(stock)}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 line-clamp-2 min-h-[2.5rem] text-sm font-semibold leading-5 text-gray-900">{p.name}</p>
+                <div className="mt-1 flex items-end justify-between gap-1">
+                  <span className="truncate text-[11px] text-gray-400">{p.sku}</span>
+                  <span className="shrink-0 text-base font-extrabold text-brand-800">{cedis(p.sell_price)}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Row({ label, value, small, tone }) {
   return (
     <div className={cx('flex justify-between py-0.5', small ? 'text-xs text-gray-500' : 'text-sm text-gray-700', tone)}>
@@ -732,7 +826,7 @@ function Row({ label, value, small, tone }) {
 }
 
 /* ================================================================== payment */
-function PayModal({ open, onClose, total, methods, customer, atWarehouse, offline, onPay }) {
+function PayModal({ open, initialMethod = 'cash', onClose, total, methods, customer, atWarehouse, offline, onPay }) {
   const [method, setMethod] = useState('cash');
   const [split, setSplit] = useState(false);
   const [tendered, setTendered] = useState('');
@@ -743,7 +837,7 @@ function PayModal({ open, onClose, total, methods, customer, atWarehouse, offlin
 
   useEffect(() => {
     if (open) {
-      setMethod('cash'); setSplit(false); setTendered(''); setError(null); setBusy(false);
+      setMethod(methods.includes(initialMethod) ? initialMethod : 'cash'); setSplit(false); setTendered(''); setError(null); setBusy(false);
       setOther({ method: methods.includes('momo') ? 'momo' : methods[1], amount: '', momo_network: 'mtn', payer_phone: '', reference: '' });
       setTimeout(() => tenderRef.current && tenderRef.current.focus(), 50);
     }

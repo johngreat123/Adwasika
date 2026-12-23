@@ -31,7 +31,7 @@ final class AuthService
         $identifier = self::normaliseIdentifier($in['identifier']);
         $acct = $slug . '|' . $identifier;
 
-        RateLimiter::hit('login_per_ip', $req->ip);
+        // Per-IP limit is applied once by the route (RateLimitMiddleware, rate => login_per_ip).
         RateLimiter::hit('login_per_account', $acct);
         RateLimiter::assertNotBlocked('login', $acct);
         Captcha::enforce(RateLimiter::failures('login', $acct), $in['captcha_token'], $req->ip);
@@ -270,7 +270,7 @@ final class AuthService
             'captcha_token' => 'nullable|string|max:2048',
         ]);
         $acct = 'admin|' . $in['email'];
-        RateLimiter::hit('login_per_ip', $req->ip);
+        // Per-IP limit is applied once by the route (RateLimitMiddleware, rate => login_per_ip).
         RateLimiter::hit('login_per_account', $acct);
         RateLimiter::assertNotBlocked('login', $acct);
         Captcha::enforce(RateLimiter::failures('login', $acct), $in['captcha_token'], $req->ip);
@@ -637,7 +637,7 @@ final class AuthService
     {
         $in = Validator::make($req->json(), ['shop' => 'required|string|max:64', 'identifier' => 'required|string|max:190']);
         $identifier = self::normaliseIdentifier($in['identifier']);
-        RateLimiter::hit('password_forgot', $req->ip);
+        // Per-IP limit is applied once by the route (RateLimitMiddleware, rate => password_forgot); this one is per account.
         RateLimiter::hit('password_forgot', strtolower($in['shop']) . '|' . $identifier);
         $shop = DB::one('SELECT id, name, slug FROM shops WHERE slug = :s AND status IN (\'active\',\'pending\')', ['s' => strtolower($in['shop'])]);
         if ($shop === null) {
