@@ -25,6 +25,7 @@ final class RegistrationController extends Controller
             'region'        => 'nullable|string|max:80',
             'branch_name'   => 'nullable|string|max:150',
             'tin'           => 'nullable|string|max:20',
+            'business_type' => 'nullable|string|in:' . implode(',', CatalogSetup::typeKeys()),
             'accept_terms'  => 'required|boolean',
         ]);
         if ($in['accept_terms'] !== true) {

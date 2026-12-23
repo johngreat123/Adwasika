@@ -159,7 +159,7 @@ export default function Login() {
               {endedReason && !error && <Alert tone="gold">{endedReason}</Alert>}
               {error && <Alert>{error}</Alert>}
               {shop && shop.status === 'pending_approval' && <Alert tone="blue">This shop is waiting for approval. You can sign in once it is approved.</Alert>}
-              <Input label="Shop ID" name="shop" autoComplete="organization" placeholder="e.g. melcom-demo" value={form.shop}
+              <Input label="Shop ID" name="shop" autoComplete="organization" placeholder="Your shop ID" value={form.shop}
                 onChange={(e) => setForm({ ...form, shop: e.target.value })} error={fieldErrors.shop} hint="The short name of your shop account." />
               <Input label="Email or phone" name="identifier" autoComplete="username" placeholder="you@shop.com or 024 000 0000" value={form.identifier}
                 onChange={(e) => setForm({ ...form, identifier: e.target.value })} error={fieldErrors.identifier} />

@@ -95,8 +95,19 @@ final class AuthContext
         if ($locationId === null) {
             return true;
         }
-        return $this->locationIds === null || in_array($locationId, $this->locationIds, true);
+        if ($this->locationIds !== null) {
+            return in_array($locationId, $this->locationIds, true);
+        }
+        // "All locations" still means all of *this* shop's locations: an id from another shop is refused.
+        if ($this->shopId === null) {
+            return true;
+        }
+        return $this->ownLocations[$locationId] ??= DB::value('SELECT 1 FROM locations WHERE shop_id = :s AND id = :id',
+            ['s' => $this->shopId, 'id' => $locationId]) !== null;
     }
+
+    /** @var array<int, bool> memo for canAccessLocation() */
+    private array $ownLocations = [];
 
     public function requireLocation(?int $locationId): void
     {

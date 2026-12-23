@@ -6,6 +6,7 @@ import { kv } from './kv';
 import { makeProof, setServerTime } from './device';
 import { uuid } from './b64';
 import { emitChange } from './live';
+import { cacheable, loadPage, savePage } from './pagecache';
 
 export class ApiError extends Error {
   constructor(status, body) {
@@ -128,14 +129,25 @@ export async function request(method, path, data, opt = {}) {
   if (accessToken && Date.now() > accessExpiresAt - 5000 && !('token' in o)) {
     await refresh().catch(() => {});
   }
+  const cache = cacheable(method, path) && !('token' in o);
+  // Offline back-office: no network at all → answer from the saved copy at once.
+  if (cache && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const saved = await loadPage(path, o.params);
+    if (saved) return saved;
+  }
   let attempt = 0;
   for (;;) {
     try {
       const res = await raw(method, path, data, o);
       if (MUTATION.has(method)) emitChange(path);
+      if (cache) savePage(path, o.params, res);
       return res;
     } catch (e) {
       attempt++;
+      if (cache && e instanceof ApiError && (e.status === 0 || e.status >= 502) && attempt > 2) {
+        const saved = await loadPage(path, o.params);
+        if (saved) return saved;
+      }
       if (!(e instanceof ApiError) || attempt > 3) throw e;
       if (e.code === 'DEVICE_PROOF_STALE' && attempt === 1) continue; // clock corrected above
       if (e.status === 401 && (e.code === 'TOKEN_EXPIRED' || e.code === 'INVALID_TOKEN') && !('token' in o) && attempt === 1) {

@@ -32,7 +32,7 @@ pos/                                   ← repository root (locally: C:\xampp\ht
 │   │
 │   └── pos_app/                       ← upload to /home/USER/pos_app (outside the web root)
 │       ├── bootstrap.php              autoloader (no Composer), config load + validation, error handler
-│       ├── routes.php                 [method, path, Controller@action, permission, scope, options] — 300 routes
+│       ├── routes.php                 [method, path, Controller@action, permission, scope, options] — 314 routes
 │       ├── config/                    config.php (secrets, not in git) · config.php.example · backup-recipient.crt
 │       ├── core/                      Kernel, Router, Request/Response, DB, TenantRepository, Validator, Money,
 │       │                              TaxCalculator, TokenService, DeviceProof, Crypto, Totp, RateLimiter,

@@ -13,7 +13,7 @@ final class MeController extends Controller
     private const CLIENT_SETTINGS = [
         'prices_include_tax', 'allow_negative_stock', 'transfer_mode', 'auto_lock_minutes', 'offline_max_hours',
         'offline_price_policy', 'discount_threshold_pct', 'label_size', 'receipt', 'loyalty', 'scale_barcode',
-        'pos_fetch_auto_approve', 'require_device_proof_backoffice_reads', 'shift_templates', 'shift_timer', 'pin_policy',
+        'pos_fetch_auto_approve', 'require_device_proof_backoffice_reads', 'shift_templates', 'shift_timer', 'pin_policy', 'catalog',
     ];
 
     public function capabilities(Request $req): Response
@@ -38,7 +38,7 @@ final class MeController extends Controller
                                 u.last_login_at, u.shift_template, r.id AS role_id, r.name AS role_name, r.is_owner, r.location_scope
                            FROM users u JOIN roles r ON r.id = u.role_id WHERE u.shop_id = :s AND u.id = :id', ['s' => $shopId, 'id' => $ctx->userIdOrFail()]);
         $shop = DB::one('SELECT id, slug, name, legal_name, sku_prefix, phone, email, address, city, region, tin, logo_path, brand_color,
-                                receipt_header, receipt_footer, currency, timezone, status, catalog_version
+                                receipt_header, receipt_footer, currency, timezone, status, catalog_version, business_type
                            FROM shops WHERE id = :id', ['id' => $shopId]);
         $locSql = 'SELECT id, type, name, code, branch_id, is_active FROM locations WHERE shop_id = :shop_id AND deleted_at IS NULL';
         [$frag, $p] = $ctx->locationFilter('id');
@@ -69,7 +69,8 @@ final class MeController extends Controller
                 'city' => $shop['city'], 'region' => $shop['region'], 'tin' => $shop['tin'], 'logo_url' => $shop['logo_path'],
                 'brand_color' => $shop['brand_color'], 'receipt_header' => $shop['receipt_header'], 'receipt_footer' => $shop['receipt_footer'],
                 'currency' => $shop['currency'], 'timezone' => $shop['timezone'], 'status' => $shop['status'],
-                'catalog_version' => (int) $shop['catalog_version'],
+                'catalog_version' => (int) $shop['catalog_version'], 'business_type' => $shop['business_type'] ?? 'general',
+                'units' => CatalogSetup::units((int) $shop['id']),
             ],
             'grant' => [
                 'id'                 => $ctx->grantId,

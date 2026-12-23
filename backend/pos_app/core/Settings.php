@@ -47,6 +47,8 @@ final class Settings
         'shift_timer'                           => ['enabled' => true, 'auto_logout' => true, 'warn_minutes' => 15, 'grace_minutes' => 5, 'require_shift_time' => true, 'early_minutes' => 60],
         // Cashier PIN: wrong tries before the PIN locks (a manager must approve a reset), minutes to set the new PIN after approval.
         'pin_policy'                            => ['max_attempts' => 3, 'approval_minutes' => 30],
+        // Any kind of shop: extra units (strand, yard ...) and the shop's own product fields (see CatalogSetup).
+        'catalog'                               => ['units' => [], 'fields' => []],
     ];
 
     /** Settings stored encrypted; values are never returned in clear. */

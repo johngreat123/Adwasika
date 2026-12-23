@@ -22,6 +22,12 @@ php backend/pos_app/tests/static_scan.php        # no sessions / cookies / JWT /
 php backend/pos_app/tools/route_table.php --check # every route has a handler
 php backend/pos_app/tests/smoke/phase4.php        # purchasing → audit end-to-end (70 checks)
 php backend/pos_app/cron/migrate.php --status     # nothing pending
+php backend/pos_app/tests/smoke/tenant_isolation.php  # no shop can see or change another shop (900+ checks)
+php backend/pos_app/tests/smoke/catalog_setup.php     # business types, units, product fields, variants
+php backend/pos_app/tests/smoke/powerbi_feed.php      # read-only API key feed for Power BI / Excel
+php backend/pos_app/tests/smoke/shift_timer.php       # shift times and sign-out at the end of the shift
+php backend/pos_app/tests/smoke/pin_reset.php         # PIN lock and manager-approved reset
+php backend/pos_app/tests/smoke/live_events.php       # live updates (SSE) ticket and stream
 ```
 
 ## 1. Sign-up and subscription
@@ -54,6 +60,11 @@ php backend/pos_app/cron/migrate.php --status     # nothing pending
 - [ ] Discount above the threshold asks for a manager PIN; the override works once only and expires after 60 s.
 - [ ] Close shift with a blind count → over/short is shown correctly.
 
+- [ ] Give a cashier a shift time (Staff → edit → Shift). On the till the countdown runs from the start to the closing time; at zero the cashier is signed out and cannot sign in again until the next shift.
+- [ ] A cashier who enters the wrong PIN 3 times (or 4, per Shop settings) is locked; the till offers **Request a PIN reset**; a manager approves it under Staff; the cashier chooses a new PIN on the till and it is the only PIN that works.
+- [ ] The till login shows only the cashier sign-in (no back-office sign-in link for cashiers).
+- [ ] A counter sale lowers the **branch** stock; a wholesale (warehouse) sale lowers the **warehouse** stock; the branch is only refilled by a warehouse → branch transfer.
+
 ## 4. Offline
 - [ ] Load the till online once, then disconnect the network (DevTools → Offline, or unplug).
 - [ ] Sell for several sales: provisional receipts, "N to sync" badge.
@@ -61,6 +72,21 @@ php backend/pos_app/cron/migrate.php --status     # nothing pending
 - [ ] Reconnect → queue drains to zero, each sale exists once on the server, stock reduced once.
 - [ ] Submit the same queued sale twice (retry) → one sale.
 - [ ] Change a barcode online → after catalogue sync the old barcode says "not found" offline too.
+- [ ] Back office: open Dashboard, Analytics, Inventory and Sales online, then go offline → each opens with the saved data and the banner "You are offline — showing data saved at …"; reconnect → the banner goes and the data refreshes by itself.
+- [ ] Sign out on a shared computer, sign in as another shop → none of the first shop's saved pages, catalogue or queued sales are shown or counted.
+
+## 4a. Any kind of shop (beads, pharmacy, hardware …)
+- [ ] Register a shop and choose **What do you sell?** (e.g. Beads & crafts) → bead categories, units (strand, gross, hank …) and product fields (bead type, colour, size, length) are ready.
+- [ ] Shop settings → Products & units: add a unit (e.g. pouch) and a field; switch the business type → own units and fields are kept.
+- [ ] Add a product with field values; **Make variants** (e.g. 2 colours × 2 sizes) → 4 products, each with its own SKU, barcode and stock; running it again with one more colour adds only the new ones.
+- [ ] The till catalogue shows the variants and finds them by barcode.
+
+## 4b. Dashboard, analytics and Power BI
+- [ ] Dashboard: KPI cards, the 7-day trend with a value axis and hover tooltip; a sale on a till shows within seconds (live updates).
+- [ ] Analytics: period and location filters; sales trend, branch comparison, best sellers, categories, payment methods, profit by branch (owner/accounts) and busy-hours heatmap; each card switches to a table and downloads CSV.
+- [ ] Enterprise owner: Shop settings → API keys & Power BI → New key (scope analytics) → step-up → key shown once → **Power BI file with this key** downloads a `.pq`.
+- [ ] Power BI Desktop → Blank Query → Advanced Editor → paste the file → the Feed table lists every report; expanding one shows cedis (not pesewas) and typed dates.
+- [ ] Revoke the key → the next Power BI refresh fails with 401.
 
 ## 5. Warehouse and credit
 - [ ] At a warehouse location the POS offers bank and **credit**; credit needs a customer within the limit.
@@ -86,6 +112,7 @@ php backend/pos_app/cron/migrate.php --status     # nothing pending
 
 ## 8. Security
 - [ ] Shop A user changes an ID in a request to Shop B's record → 404 on every endpoint tried.
+- [ ] Shop A user signs in with Shop B's shop ID → refused; Shop A's location id in a Shop B report filter → 403.
 - [ ] Copy an access token to another browser → requests needing a device proof fail.
 - [ ] Replay a request with the same `X-Device-Proof` → rejected.
 - [ ] Reuse an `Idempotency-Key` with a different body → 422; same body → original response.

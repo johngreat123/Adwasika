@@ -283,7 +283,7 @@ function StatementDetail({ id, onClose }) {
       <FormModal open={Boolean(line)} title={mode === 'match' ? 'Match to a POS receipt' : 'Ignore this line'} subtitle={line ? `${line.txn_reference} · ${cedis(line.amount)}` : ''} onClose={() => setLine(null)} onSubmit={save} submitLabel={mode === 'match' ? 'Match' : 'Ignore'}>
         {(err) => (
           <div className="space-y-3">
-            {mode === 'match' && <Input label="Receipt number" value={saleNo} onChange={(e) => setSaleNo(e.target.value.toUpperCase())} placeholder="MEL-000123" error={err.sale_no} required />}
+            {mode === 'match' && <Input label="Receipt number" value={saleNo} onChange={(e) => setSaleNo(e.target.value.toUpperCase())} placeholder={`${(useAuth.getState().me?.shop?.sku_prefix) || 'SKU'}-000123`} error={err.sale_no} required />}
             <Textarea label={mode === 'match' ? 'Note' : 'Why ignore it? (required)'} rows={2} value={note} onChange={(e) => setNote(e.target.value)} error={err.note} required={mode !== 'match'} />
           </div>
         )}

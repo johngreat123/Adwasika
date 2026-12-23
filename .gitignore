@@ -31,3 +31,4 @@ database/
 *.jpeg
 *.png
 !frontend/public/**/*.png
+!docs/screenshots/*.png

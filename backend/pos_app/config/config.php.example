@@ -232,6 +232,12 @@ return [
         'retry_after'   => 600,
         'allow_ips'     => [],                    // operator IPs that bypass maintenance mode
     ],
+    // Live updates (server-sent events). Each open dashboard holds one PHP worker for up to
+    // max_seconds, then the browser reconnects. On small shared plans keep max_seconds low (15-25).
+    'sse' => [
+        'max_seconds'  => 25,                     // 5..55
+        'poll_seconds' => 2,                      // 1..10, how often the stream checks for new events
+    ],
     'health' => [
         'token' => 'CHANGE_ME_RANDOM_STRING',     // uptime monitor: GET /api/v1/health?token=... for detailed output
         'disk_warn_percent' => 85,

@@ -6,7 +6,7 @@ Base URL: `/api`. Every response uses the envelope `{success, data, message, err
 Auth modes: **tenant** (pos_at / pos_ak), **public**, **optional**, **device** (pos_dv till credential), **admin** (pos_sa), **refresh** (refresh token in body).
 Flags: **pos** = allowed for PIN (till) grants, **api** = allowed for API keys (GET), **proof** = X-Device-Proof required, **step-up** = re-auth within 5 min, **tx=false** = not wrapped in the idempotency transaction, **sub** = exempt/readonly when the subscription lapsed.
 
-Total routes: **300**
+Total routes: **314**
 
 ## /v1/admin/audit-logs
 
@@ -133,6 +133,9 @@ Total routes: **300**
 | POST | `/v1/auth/login` | AuthController@login | — | — | public | none | rate=login_per_ip |
 | POST | `/v1/auth/mfa` | AuthController@mfa | — | — | public | none | rate=login_per_ip |
 | POST | `/v1/auth/pin` | AuthController@pin | — | — | device | none | sub=exempt |
+| POST | `/v1/auth/pin/reset-request` | PinResetController@request | — | — | device | none | sub=exempt |
+| GET | `/v1/auth/pin/reset-status` | PinResetController@status | — | — | device | — | sub=exempt |
+| POST | `/v1/auth/pin/reset-complete` | PinResetController@complete | — | — | device | none | sub=exempt |
 | POST | `/v1/auth/refresh` | AuthController@refresh | — | — | refresh | none |  |
 | POST | `/v1/auth/signout` | AuthController@signout | — | — | tenant | none | pos, sub=exempt |
 | POST | `/v1/auth/signout-all` | AuthController@signoutAll | — | — | tenant | none | proof, sub=exempt |
@@ -175,6 +178,13 @@ Total routes: **300**
 | Method | Path | Handler | Permission | Scope | Auth | Idempotency | Flags |
 |---|---|---|---|---|---|---|---|
 | GET | `/v1/catalog` | CatalogController@delta | `pos.sell \| product.view` | — | tenant | — | pos, etag |
+
+## /v1/catalog-setup
+
+| Method | Path | Handler | Permission | Scope | Auth | Idempotency | Flags |
+|---|---|---|---|---|---|---|---|
+| GET | `/v1/catalog-setup` | CatalogSetupController@show | `product.view \| settings.view` | — | tenant | — |  |
+| POST | `/v1/catalog-setup/business-type` | CatalogSetupController@applyType | `settings.manage` | — | tenant | optional | proof |
 
 ## /v1/categories
 
@@ -256,6 +266,13 @@ Total routes: **300**
 | Method | Path | Handler | Permission | Scope | Auth | Idempotency | Flags |
 |---|---|---|---|---|---|---|---|
 | GET | `/v1/downloads/{token}` | ExportController@download | — | — | public | — | rate=public_receipt_ip |
+
+## /v1/events
+
+| Method | Path | Handler | Permission | Scope | Auth | Idempotency | Flags |
+|---|---|---|---|---|---|---|---|
+| POST | `/v1/events/ticket` | EventStreamController@ticket | — | — | tenant | none | pos, proof, sub=exempt |
+| GET | `/v1/events/stream` | EventStreamController@stream | — | — | public | — |  |
 
 ## /v1/expense-categories
 
@@ -382,6 +399,14 @@ Total routes: **300**
 |---|---|---|---|---|---|---|---|
 | GET | `/v1/permissions` | RoleController@permissions | `user.view \| role.manage` | — | tenant | — |  |
 
+## /v1/pin-resets
+
+| Method | Path | Handler | Permission | Scope | Auth | Idempotency | Flags |
+|---|---|---|---|---|---|---|---|
+| GET | `/v1/pin-resets` | PinResetController@index | `user.manage` | — | tenant | — |  |
+| POST | `/v1/pin-resets/{id}/approve` | PinResetController@approve | `user.manage` | — | tenant | optional | proof |
+| POST | `/v1/pin-resets/{id}/reject` | PinResetController@reject | `user.manage` | — | tenant | optional | proof |
+
 ## /v1/pos
 
 | Method | Path | Handler | Permission | Scope | Auth | Idempotency | Flags |
@@ -398,6 +423,7 @@ Total routes: **300**
 | POST | `/v1/products` | ProductController@store | `product.create` | — | tenant | optional | proof |
 | PATCH | `/v1/products/{id}` | ProductController@update | `product.edit \| price.edit` | — | tenant | optional | proof |
 | DELETE | `/v1/products/{id}` | ProductController@destroy | `product.delete` | — | tenant | optional | proof |
+| POST | `/v1/products/{id}/variants` | ProductController@variants | `product.create` | — | tenant | required | proof |
 | POST | `/v1/products/{id}/image` | ProductController@uploadImage | `product.edit` | — | tenant | optional |  |
 | DELETE | `/v1/products/{id}/image` | ProductController@deleteImage | `product.edit` | — | tenant | optional |  |
 | POST | `/v1/products/{id}/barcode` | BarcodeController@change | `barcode.change` | — | tenant | optional | proof, step-up |
@@ -410,6 +436,7 @@ Total routes: **300**
 | Method | Path | Handler | Permission | Scope | Auth | Idempotency | Flags |
 |---|---|---|---|---|---|---|---|
 | GET | `/v1/public/shops/{slug}` | PublicController@shop | — | — | public | — | rate=public_receipt_ip |
+| GET | `/v1/public/business-types` | CatalogSetupController@types | — | — | public | — |  |
 | GET | `/v1/public/plans` | PublicController@plans | — | — | public | — |  |
 | POST | `/v1/public/register` | RegistrationController@register | — | — | public | optional | rate=login_per_ip |
 | GET | `/v1/public/receipts/{token}` | PublicReceiptController@show | — | — | public | — | rate=public_receipt_ip |
@@ -517,6 +544,8 @@ Total routes: **300**
 | GET | `/v1/shifts/{id}/x-report` | ShiftController@xReport | `shift.open \| shift.view_all` | service | tenant | — | pos |
 | POST | `/v1/shifts/{id}/close` | ShiftController@close | `shift.close` | service | tenant | required | pos, proof |
 | POST | `/v1/shifts/{id}/signoff` | ShiftController@signoff | `shift.signoff` | service | tenant | optional | pos, proof |
+| POST | `/v1/shifts/{id}/extend` | ShiftController@extend | `shift.open \| shift.view_all` | service | tenant | optional | pos, proof |
+| POST | `/v1/shifts/{id}/time-up` | ShiftController@timeUp | `shift.open` | service | tenant | optional | pos, proof |
 
 ## /v1/shop
 

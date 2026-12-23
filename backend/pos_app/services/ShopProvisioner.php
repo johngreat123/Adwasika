@@ -97,6 +97,8 @@ final class ShopProvisioner
             DB::exec('INSERT INTO tax_class_components (shop_id, tax_class_id, tax_component_id) VALUES (:s, :c, :t)', ['s' => $shopId, 'c' => $std, 't' => $c]);
         }
         DB::insert('categories', ['shop_id' => $shopId, 'name' => 'General', 'sort_order' => 1]);
+        // What the shop sells: suggested units, product fields and categories (beads, pharmacy, hardware ...).
+        CatalogSetup::applyType($shopId, (string) ($in['business_type'] ?? 'general'), $userId);
 
         // Subscription: free trial (platform trial_days) or awaiting the first payment.
         $plan = DB::one('SELECT * FROM plans WHERE id = :id AND deleted_at IS NULL', ['id' => (int) $in['plan_id']]);

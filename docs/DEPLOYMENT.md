@@ -214,6 +214,21 @@ never restored is not a backup.
    expecting `"status":"ok"` — it also fails when cron stops, the disk is above 85 % or the outbox is stuck.
 3. Keep the cPanel **Cron Email** pointed at a monitored inbox: `run.php --quiet` prints only when a job fails, so any e-mail from cron needs attention.
 
+## 11a. Live updates (SSE) and Power BI
+
+- **Live updates**: dashboards, lists and the bell refresh within seconds through
+  `GET /api/v1/events/stream` (server-sent events). The browser first gets a one-hour ticket from
+  `POST /api/v1/events/ticket`, because EventSource cannot send headers and the app uses no cookies.
+  - Each open stream holds one PHP worker for `sse.max_seconds` (default 25 s), then reconnects.
+    On shared hosting with a low process limit keep it at 15–25 s; if live updates still exhaust
+    workers, set `sse.max_seconds` to 5. Every screen also refreshes every 30–120 s and on focus,
+    so nothing breaks without SSE.
+  - Nothing to configure in Apache: the stream turns off output buffering and sends
+    `X-Accel-Buffering: no`. If a proxy or CDN sits in front, exclude `/api/v1/events/stream` from buffering and caching.
+- **Power BI / Excel**: Enterprise shops create read-only API keys under Shop settings → API keys & Power BI
+  (scope `analytics`). Power Query calls `GET /api/v1/reports/{key}` with `Authorization: Bearer pos_ak_…`.
+  The keys cannot write and are rate-limited per key (default 60 requests a minute). Nothing to configure on the server.
+
 ## 12. Update procedure (every release)
 
 1. **Maintenance on**: Super Admin → System → Maintenance mode (or set `maintenance.enabled = true`).
@@ -227,6 +242,15 @@ never restored is not a backup.
 4. **Migrations**: `php /home/USER/pos_app/cron/migrate.php --status`, then `php /home/USER/pos_app/cron/migrate.php`.
 5. **Health check**: `/api/v1/health?token=…` is `ok`, sign in as a test user, ring up a test sale.
 6. **Maintenance off.** Watch `storage/logs/app-YYYY-MM-DD.log` and Super Admin → System for 15 minutes.
+
+Migrations shipped so far (all safe to re-run):
+
+| File | What it adds |
+|---|---|
+| `0001_baseline.sql` | marks the schema from `database.sql` |
+| `0002_shift_schedule.sql` | cashier shift times; the till signs the cashier out at the end of the shift |
+| `0003_pin_reset.sql` | PIN lock after 3–4 wrong PINs and manager-approved PIN reset |
+| `0004_business_types.sql` | business type per shop, shop units and product fields, product variants |
 
 Rollback: restore the previous code folders and, only if a migration damaged data, the backup from step 2
 (see the restore runbook). Migrations are fixed **forward** — never edit an applied migration file.

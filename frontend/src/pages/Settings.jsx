@@ -25,6 +25,9 @@ export default function Settings() {
         <Can perm="data.export">
           <Tile to="/settings/shop?tab=export" icon="list" title="Data export" text="Download all your shop data as CSV files." />
         </Can>
+        <Can perm="apikey.manage">
+          <Tile to="/settings/shop?tab=api" icon="key" title="API keys & Power BI" text="Read-only keys for Power BI, Excel Power Query and other apps." />
+        </Can>
         <Tile to="/settings/security" icon="shield" title="Security & sign-ins" text="Your devices, two-step verification, password, sign out everywhere." />
         <Can perm="device.manage">
           <Tile to="/settings/devices" icon="device" title="Tills & devices" text="Registered POS tills and browsers that have signed in." />

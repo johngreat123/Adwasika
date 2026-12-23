@@ -6,6 +6,7 @@ import { useAuth } from '../stores/auth';
 import { api } from '../lib/api';
 import { useOffline, syncOutbox, startSyncLoop } from '../lib/offline';
 import { useLiveStatus } from '../lib/sse';
+import { usePageCache } from '../lib/pagecache';
 
 const NAV = [
   { to: '/dashboard', label: 'Dashboard', icon: 'dashboard', perm: 'dashboard.view' },
@@ -16,17 +17,29 @@ const NAV = [
   { to: '/purchasing', label: 'Purchasing', icon: 'truck', perm: 'po.view|supplier.view|supplier_invoice.manage|supplier_payment.manage' },
   { to: '/customers', label: 'Customers', icon: 'customers', perm: 'customer.view' },
   { to: '/expenses', label: 'Expenses', icon: 'receipt', perm: 'expense.view|expense.create' },
+  { to: '/analytics', label: 'Analytics', icon: 'activity', perm: 'report.sales|report.financial' },
   { to: '/reports', label: 'Reports', icon: 'chart', perm: 'report.sales|report.stock|report.financial|report.profit|report.tax' },
   { to: '/controls', label: 'Controls', icon: 'scale', perm: 'recon.view|fraud.view|day.close|period.lock' },
   { to: '/branches', label: 'Branches', icon: 'branches', perm: 'location.view|dashboard.view' },
   { to: '/warehouses', label: 'Warehouses', icon: 'warehouses', perm: 'location.view|stock.view' },
   { to: '/staff', label: 'Staff', icon: 'users', perm: 'user.view' },
   { to: '/staff/roles', label: 'Roles', icon: 'key', perm: 'role.manage' },
-  { to: '/shifts', label: 'Shifts', icon: 'activity', perm: 'shift.view_all|shift.open' },
+  { to: '/shifts', label: 'Shifts', icon: 'clock', perm: 'shift.view_all|shift.open' },
   { to: '/audit-log', label: 'Audit log', icon: 'history', perm: 'auditlog.view' },
   { to: '/billing', label: 'Billing', icon: 'card', perm: 'billing.manage' },
   { to: '/settings', label: 'Settings', icon: 'settings', perm: null },
 ];
+
+/** Shown while pages are answered from the saved offline copy. */
+function StaleBanner() {
+  const staleAt = usePageCache((st) => st.staleAt);
+  if (!staleAt) return null;
+  return (
+    <div className="bg-accent-50 px-4 py-1.5 text-center text-sm font-medium text-accent-700" role="status">
+      You are offline — showing data saved at {new Date(staleAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}. Changes need a connection; it refreshes by itself when you are back online.
+    </div>
+  );
+}
 
 export function SyncPill() {
   const { online, serverReachable, pending, rejected, syncing } = useOffline();
@@ -148,6 +161,7 @@ export default function AppLayout() {
         {me && me.grant.impersonated && (
           <div className="bg-red-600 px-4 py-1.5 text-center text-sm font-semibold text-white">Support session: a platform administrator is signed in as this user. Every action is logged.</div>
         )}
+        <StaleBanner />
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 lg:px-8">
           <Outlet />
         </main>

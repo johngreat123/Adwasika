@@ -13,7 +13,8 @@ const limit = (n) => (n === null || n === undefined ? 'Unlimited' : n);
 
 export default function Register() {
   const [plans, setPlans] = useState(null);
-  const [f, setF] = useState({ plan: 'starter', billing_cycle: 'monthly', region: 'Greater Accra', accept_terms: false });
+  const [types, setTypes] = useState([]);
+  const [f, setF] = useState({ business_type: 'general', plan: 'starter', billing_cycle: 'monthly', region: 'Greater Accra', accept_terms: false });
   const [slugTouched, setSlugTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -25,7 +26,9 @@ export default function Register() {
       setPlans(r.data || []);
       if (r.data && r.data.length && !r.data.some((p) => p.code === 'starter')) setF((x) => ({ ...x, plan: r.data[0].code }));
     }).catch((e) => setError(e.message));
+    api.anon('GET', '/v1/public/business-types').then((r) => setTypes(r.data || [])).catch(() => {});
   }, []);
+  const type = types.find((t) => t.key === f.business_type);
 
   const set = (k) => (e) => {
     const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -41,7 +44,7 @@ export default function Register() {
       const body = {
         shop_name: f.shop_name, slug: f.slug || null, owner_name: f.owner_name, email: f.email, phone: f.phone, password: f.password,
         plan: f.plan, billing_cycle: f.billing_cycle, city: f.city || null, region: f.region || null, branch_name: f.branch_name || null,
-        tin: f.tin || null, accept_terms: Boolean(f.accept_terms),
+        tin: f.tin || null, business_type: f.business_type || 'general', accept_terms: Boolean(f.accept_terms),
       };
       const r = await api.anon('POST', '/v1/public/register', body);
       setDone({ ...r.data, message: r.message });
@@ -115,7 +118,10 @@ export default function Register() {
               <Select label="Region" value={f.region} onChange={set('region')} error={errors.region}>
                 {REGIONS.map((r) => <option key={r}>{r}</option>)}
               </Select>
-              <div />
+              <Select label="What do you sell?" value={f.business_type} onChange={set('business_type')} error={errors.business_type}
+                hint={type ? `Starts you with: ${type.categories.join(', ')}${type.units.length ? ` · units: ${type.units.join(', ')}` : ''}` : 'Any products: you can add your own units and fields later'}>
+                {(types.length ? types : [{ key: 'general', label: 'General store / supermarket' }]).map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+              </Select>
               <Input label="Password" type="password" autoComplete="new-password" value={f.password || ''} onChange={set('password')} error={errors.password} hint="At least 10 characters" required />
               <Input label="Confirm password" type="password" autoComplete="new-password" value={f.password2 || ''} onChange={set('password2')} error={errors.password2} required />
             </div>

@@ -14,9 +14,18 @@ import { addLine, LineEditor, ProductSearch } from '../components/ProductPicker'
 import Icon from '../components/Icon';
 import { openPrintWindow } from '../lib/printWindow';
 
+// Standard units; the shop's own (strand, yard ...) come from the profile.
 const UNITS = ['pcs', 'kg', 'g', 'l', 'ml', 'carton', 'pack', 'box', 'bag', 'dozen', 'crate', 'bottle', 'tin', 'sachet', 'roll', 'pair', 'set', 'm'];
 const STOCK_TONE = { in_stock: 'green', low: 'gold', out: 'red', out_of_stock: 'red' };
 const STOCK_LABEL = { in_stock: 'In stock', low: 'Low', out: 'Out', out_of_stock: 'Out' };
+/** The shop's units and product fields (Settings → Products & units). */
+function useShopCatalog() {
+  const me = useAuth((s) => s.me);
+  const units = (me && me.shop && me.shop.units) || UNITS;
+  const fields = (me && me.settings && me.settings.catalog && me.settings.catalog.fields) || [];
+  return { units, fields };
+}
+
 const toCedis = (p) => (p === null || p === undefined ? '' : (Number(p) / 100).toFixed(2));
 
 function LocationFilter({ value, onChange, includeAll = true, label }) {
@@ -37,6 +46,7 @@ function ProductForm({ open, onClose, product, onSaved }) {
   const canCost = usePermission('cost.view');
   const canCustomSku = usePermission('barcode.change');
   const canCategory = usePermission('category.manage');
+  const shopCat = useShopCatalog();
   const [f, setF] = useState({});
   const [opening, setOpening] = useState([]);
   const [newCat, setNewCat] = useState('');
@@ -49,7 +59,8 @@ function ProductForm({ open, onClose, product, onSaved }) {
       name: product.name, category_id: product.category_id ? String(product.category_id) : '', unit: product.unit, is_weighed: product.is_weighed,
       plu_code: product.plu_code || '', buy_price: toCedis(product.buy_price), sell_price: toCedis(product.sell_price), description: product.description || '',
       status: product.status, allow_discount: product.allow_discount, default_reorder_level: product.default_reorder_level || '0', reason: '',
-    } : { name: '', category_id: '', unit: 'pcs', is_weighed: false, plu_code: '', buy_price: '', sell_price: '', description: '', status: 'active', allow_discount: true, default_reorder_level: '0', sku: '', barcode: '' });
+      attributes: { ...(product.attributes || {}) },
+    } : { attributes: {}, name: '', category_id: '', unit: 'pcs', is_weighed: false, plu_code: '', buy_price: '', sell_price: '', description: '', status: 'active', allow_discount: true, default_reorder_level: '0', sku: '', barcode: '' });
   }
   const set = (k) => (e) => setF({ ...f, [k]: e && e.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e });
   const close = () => { setLoadedFor(null); onClose(); };
@@ -64,13 +75,17 @@ function ProductForm({ open, onClose, product, onSaved }) {
     } catch (e) { toast.error(e.message); }
   };
   return (
-    <FormModal open={open} onClose={close} wide title={product ? `Edit ${product.name}` : 'Add product'} subtitle={product ? `${product.sku} · barcode ${product.barcode}` : 'SKU and barcode are generated automatically (e.g. MEL-0011).'}
+    <FormModal open={open} onClose={close} wide title={product ? `Edit ${product.name}` : 'Add product'} subtitle={product ? `${product.sku} · barcode ${product.barcode}` : `SKU and barcode are generated automatically (e.g. ${(useAuth.getState().me?.shop?.sku_prefix) || 'SKU'}-0011).`}
       submitLabel={product ? 'Save product' : 'Create product'}
       onSubmit={async () => {
         const body = {
           name: f.name, category_id: f.category_id ? Number(f.category_id) : null, unit: f.unit, is_weighed: f.is_weighed, plu_code: f.plu_code || null,
           sell_price: f.sell_price, description: f.description || null, status: f.status, allow_discount: f.allow_discount, default_reorder_level: f.default_reorder_level || '0',
         };
+        if (shopCat.fields.length) {
+          const known = new Set(shopCat.fields.map((x) => x.key));
+          body.attributes = Object.fromEntries(Object.entries(f.attributes || {}).filter(([k, v]) => known.has(k) && v !== '' && v !== null && v !== undefined));
+        }
         if (canCost && f.buy_price !== '') body.buy_price = f.buy_price;
         let r;
         if (product) {
@@ -110,7 +125,7 @@ function ProductForm({ open, onClose, product, onSaved }) {
             <Input label="Selling price (₵)" inputMode="decimal" value={f.sell_price || ''} onChange={set('sell_price')} error={e.sell_price} required placeholder="45.00" />
             {canCost && <Input label="Buying price (₵)" inputMode="decimal" value={f.buy_price || ''} onChange={set('buy_price')} error={e.buy_price} placeholder="31.00" />}
             <Select label="Unit" value={f.unit || 'pcs'} onChange={set('unit')} error={e.unit}>
-              {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+              {[...new Set([...shopCat.units, f.unit || 'pcs'])].map((u) => <option key={u} value={u}>{u}</option>)}
             </Select>
             <Input label="Reorder level" inputMode="decimal" value={f.default_reorder_level || ''} onChange={set('default_reorder_level')} error={e.default_reorder_level} hint="Alert when stock falls to this" />
           </div>
@@ -127,10 +142,23 @@ function ProductForm({ open, onClose, product, onSaved }) {
               <option value="inactive">Inactive (hidden from POS)</option>
             </Select>
             <div className="space-y-2 pt-6">
-              <Checkbox label="Sold by weight" checked={Boolean(f.is_weighed)} onChange={set('is_weighed')} />
+              <Checkbox label="Sold in part units (weight, length)" checked={Boolean(f.is_weighed)} onChange={set('is_weighed')} />
               <Checkbox label="Discounts allowed" checked={Boolean(f.allow_discount)} onChange={set('allow_discount')} />
             </div>
           </div>
+          {shopCat.fields.length > 0 && (
+            <div className="grid gap-4 rounded-lg bg-gray-50 p-3 sm:grid-cols-3">
+              {shopCat.fields.map((fd) => {
+                const val = (f.attributes || {})[fd.key] ?? '';
+                const put = (ev) => setF({ ...f, attributes: { ...(f.attributes || {}), [fd.key]: ev.target.value } });
+                const err = e[`attributes`];
+                return fd.type === 'select'
+                  ? <Select key={fd.key} label={fd.label} value={val} onChange={put}><option value="">—</option>{fd.options.map((o) => <option key={o} value={o}>{o}</option>)}</Select>
+                  : <Input key={fd.key} label={fd.label} value={val} onChange={put} inputMode={fd.type === 'number' ? 'decimal' : undefined} error={err && err.includes(fd.label) ? err : undefined} />;
+              })}
+              {e.attributes && <p className="text-xs text-red-600 sm:col-span-3">{e.attributes}</p>}
+            </div>
+          )}
           <Textarea label="Description" rows={2} value={f.description || ''} onChange={set('description')} error={e.description} />
           {product && <Input label="Reason for price change (optional)" value={f.reason || ''} onChange={set('reason')} error={e.reason} />}
           {!product && (
@@ -170,6 +198,14 @@ function ProductDetail({ productId, onClose, onEdit, onChanged }) {
   const barcodes = useApi(() => api.get(`/v1/products/${productId}/barcode-history`), [productId]);
   const [modal, setModal] = useState(null);
   const [bc, setBc] = useState({ barcode: '', reason: '' });
+  const canCreate = usePermission('product.create');
+  const shopCat = useShopCatalog();
+  const variantFields = shopCat.fields.filter((fd) => fd.type === 'select');
+  const full = useApi(() => api.get(`/v1/products/${productId}`), [productId]);
+  const [picks, setPicks] = useState({});
+  const [vPrice, setVPrice] = useState('');
+  const toggle = (k, o) => setPicks((x) => { const cur = new Set(x[k] || []); if (cur.has(o)) cur.delete(o); else cur.add(o); return { ...x, [k]: [...cur] }; });
+  const combos = Object.values(picks).filter((v) => v.length).reduce((n, v) => n * v.length, Object.values(picks).some((v) => v.length) ? 1 : 0);
   const p = d.data;
   return (
     <Modal open onClose={onClose} wide title={p ? p.name : 'Loading…'} subtitle={p ? `${p.sku} · barcode ${p.barcode}` : ''}>
@@ -185,8 +221,36 @@ function ProductDetail({ productId, onClose, onEdit, onChanged }) {
               <KV label="Category">{p.category}</KV>
               <KV label="Unit">{p.unit}</KV>
               <KV label="Status"><Badge tone={p.status === 'active' ? 'green' : 'gray'}>{p.status}</Badge></KV>
+              {shopCat.fields.filter((fd) => p.attributes && p.attributes[fd.key] !== undefined).map((fd) => (
+                <KV key={fd.key} label={fd.label}>{String(p.attributes[fd.key])}</KV>
+              ))}
+              {p.variant_label && <KV label="Variant">{p.variant_label}</KV>}
             </dl>
           </div>
+          {full.data && !full.data.parent_id && (full.data.variants.length > 0 || (canCreate && variantFields.length > 0)) && (
+            <>
+              <div className="mt-5 flex items-center justify-between">
+                <h3 className="text-sm font-bold">Variants {full.data.variants.length > 0 && <span className="font-normal text-gray-500">({full.data.variants.length})</span>}</h3>
+                {canCreate && variantFields.length > 0 && <Button size="sm" variant="outline" onClick={() => { setPicks({}); setModal('variants'); }}><Icon name="plus" className="h-4 w-4" /> Make variants</Button>}
+              </div>
+              {full.data.variants.length > 0 ? (
+                <div className="mt-2 overflow-hidden rounded-lg border border-gray-200">
+                  <table className="min-w-full text-sm">
+                    <tbody className="divide-y divide-gray-100">
+                      {full.data.variants.map((v) => (
+                        <tr key={v.id}>
+                          <td className="px-3 py-2 font-medium">{v.variant_label}</td>
+                          <td className="px-3 py-2 font-mono text-xs text-gray-500">{v.sku}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{cedis(v.sell_price)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-gray-600">{qty(v.stock)} {p.unit}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <p className="mt-1 text-sm text-gray-500">One product in several colours, sizes or types? Make each one a variant with its own barcode and stock.</p>}
+            </>
+          )}
           <h3 className="mt-5 text-sm font-bold">Stock by location</h3>
           <div className="mt-2 overflow-hidden rounded-lg border border-gray-200">
             <table className="min-w-full text-sm">
@@ -235,6 +299,38 @@ function ProductDetail({ productId, onClose, onEdit, onChanged }) {
               <>
                 <Input label="New barcode" value={bc.barcode} onChange={(ev) => setBc({ ...bc, barcode: ev.target.value })} error={e.barcode} hint="Leave empty to generate a new one" />
                 <Input label="Reason" value={bc.reason} onChange={(ev) => setBc({ ...bc, reason: ev.target.value })} error={e.reason} required minLength={3} />
+              </>
+            )}
+          </FormModal>
+          <FormModal open={modal === 'variants'} onClose={() => setModal(null)} wide title={`Make variants of ${p.name}`}
+            subtitle="Tick the values you sell. Every combination becomes its own product with its own SKU, barcode and stock. Ones that already exist are skipped."
+            submitLabel={combos ? `Make ${combos} variant${combos === 1 ? '' : 's'}` : 'Make variants'}
+            onSubmit={async () => {
+              const options = Object.fromEntries(Object.entries(picks).filter(([, v]) => v.length));
+              const r = await api.post(`/v1/products/${p.id}/variants`, { options, ...(vPrice ? { sell_price: vPrice } : {}) });
+              toast.ok(r.message + (r.data.skipped.length ? ` · ${r.data.skipped.length} already existed` : ''));
+              setModal(null); setVPrice(''); full.reload(); onChanged();
+            }}>
+            {(e) => (
+              <>
+                {variantFields.map((fd) => (
+                  <div key={fd.key}>
+                    <p className="mb-1 text-sm font-semibold text-gray-700">{fd.label}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {fd.options.map((o) => {
+                        const on = (picks[fd.key] || []).includes(o);
+                        return (
+                          <button key={o} type="button" aria-pressed={on} onClick={() => toggle(fd.key, o)}
+                            className={`rounded-full px-3 py-1 text-sm font-medium ring-1 transition ${on ? 'bg-brand text-white ring-brand' : 'bg-white text-gray-700 ring-gray-300 hover:ring-brand'}`}>{o}</button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+                <Input label="Selling price for these variants (₵, optional)" inputMode="decimal" value={vPrice} onChange={(ev) => setVPrice(ev.target.value)}
+                  hint={`Leave empty to use ${cedis(p.sell_price)}`} error={e.sell_price} />
+                {e.options && <Alert>{e.options}</Alert>}
+                {combos > 100 && <Alert tone="gold">Up to 100 variants at a time.</Alert>}
               </>
             )}
           </FormModal>

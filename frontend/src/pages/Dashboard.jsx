@@ -103,24 +103,24 @@ export default function Dashboard() {
             </Kpi>
             <Kpi title="Warehouse Stock" value={`${qty(data.warehouse_stock.units)} units`}>
               <div className="flex items-end justify-between">
-                <p className="text-sm text-gray-600">In Stock / Low:<br /><span className={data.warehouse_stock.low_stock ? 'font-semibold text-accent-600' : ''}>{data.warehouse_stock.low_stock}</span></p>
-                {warehouses.length > 0 && <MiniBars values={warehouses.map((w) => Number(w.units))} />}
+                <p className="text-sm text-gray-600">{warehouses.length} warehouse{warehouses.length === 1 ? '' : 's'} · low stock:<br /><span className={data.warehouse_stock.low_stock ? 'font-semibold text-accent-600' : ''}>{data.warehouse_stock.low_stock}</span></p>
+                {warehouses.length > 0 && <MiniBars values={warehouses.map((w) => Number(w.units))} labels={warehouses.map((w) => w.name)} />}
               </div>
             </Kpi>
             <Kpi title="Daily Transactions" value={number(data.daily_transactions.count)}>
               <div className="flex items-end justify-between">
                 <p className="text-sm text-gray-600">{data.daily_transactions.change >= 0 ? '+' : ''}{data.daily_transactions.change} today</p>
-                <MiniBars values={trend.slice(-5).map((p) => p.transactions)} />
+                <MiniBars values={trend.slice(-5).map((p) => p.transactions)} labels={trend.slice(-5).map((p) => p.date)} />
               </div>
             </Kpi>
           </div>
 
           <Card className="mt-4 p-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-semibold text-gray-900">Sales Trend (Last 7 Days)</h2>
+              <div><h2 className="font-semibold text-gray-900">Sales Trend (Last 7 Days)</h2><Link to="/analytics" className="text-sm font-medium text-brand hover:underline">Open analytics</Link></div>
               <span className="text-sm text-gray-500">{cedis(trend.reduce((a, p) => a + p.amount, 0))} · {trend.reduce((a, p) => a + p.transactions, 0)} sales</span>
             </div>
-            <div className="mt-2"><TrendChart points={trend} /></div>
+            <div className="mt-2"><TrendChart points={trend} label="Sales over the last 7 days" /></div>
           </Card>
 
           <div className="mt-4 grid gap-4 xl:grid-cols-3">

@@ -160,10 +160,40 @@ async function nextRef() {
   return `OFF-${dev}-${String(n).padStart(4, '0')}`;
 }
 
+// The shop signed in on this browser. Offline sales and catalogues of any other shop that used
+// this computer stay stored (they may hold unsynced money) but are never listed or counted here.
+let activeShop = null;
+
 async function refreshCounts() {
   const all = await idb.all('outbox');
-  useOffline.getState().set({ pending: all.filter((x) => x.status === 'pending').length, rejected: all.filter((x) => x.status === 'rejected').length });
+  const mine = all.filter((x) => activeShop && x.shop === activeShop);
+  useOffline.getState().set({ pending: mine.filter((x) => x.status === 'pending').length, rejected: mine.filter((x) => x.status === 'rejected').length });
   return all;
+}
+
+/**
+ * Called when a shop signs in on this browser. Deletes other shops' cached catalogues (they can
+ * be re-downloaded) so one shop's prices and stock are never left on a computer another shop uses.
+ */
+export async function setActiveShop(slug) {
+  activeShop = slug || null;
+  if (activeShop) {
+    const d = await db();
+    const keys = await new Promise((resolve, reject) => {
+      const r = d.transaction('products', 'readonly').objectStore('products').getAllKeys();
+      r.onsuccess = () => resolve(r.result || []);
+      r.onerror = () => reject(r.error);
+    });
+    const others = keys.filter((k) => typeof k === 'string' && k.startsWith('cat:') && !k.startsWith(`cat:${activeShop}:`));
+    if (others.length) {
+      await idb.delMany('products', others);
+      await idb.delMany('meta', others);
+    }
+    if (mem.key && !mem.key.startsWith(`${activeShop}:`)) {
+      mem.key = null; mem.byId = new Map(); mem.byCode = new Map(); mem.tax = null; mem.version = 0;
+    }
+  }
+  await refreshCounts();
 }
 
 /** Store a sale for later upload. Returns the provisional receipt number. */
@@ -178,7 +208,8 @@ export async function queueSale(payload, shopSlug) {
 }
 
 export const outbox = {
-  list: () => idb.all('outbox'),
+  /** Offline sales of the signed-in shop only. */
+  list: async () => (await idb.all('outbox')).filter((x) => activeShop && x.shop === activeShop),
   discard: async (id) => { await idb.del('outbox', id); await refreshCounts(); },
   retry: async (id) => { const x = await idb.get('outbox', id); if (x) { x.status = 'pending'; x.error = null; await idb.put('outbox', x); } await refreshCounts(); },
 };
@@ -188,6 +219,7 @@ let syncing = null;
 /** Upload pending offline sales (only for the signed-in shop). */
 export function syncOutbox(shopSlug) {
   if (syncing) return syncing;
+  if (shopSlug && shopSlug !== activeShop) activeShop = shopSlug;
   syncing = (async () => {
     const all = (await refreshCounts()).filter((x) => x.status === 'pending' && x.shop === shopSlug)
       .sort((a, b) => a.created_at.localeCompare(b.created_at));

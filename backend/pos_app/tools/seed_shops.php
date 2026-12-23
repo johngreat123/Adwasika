@@ -70,6 +70,37 @@ $catalogues = [
         'Accessories' => [['Power Bank 20000mAh', 140, 210, 1, 15], ['USB-C Cable 1m', 15, 28, 1, 40], ['Earbuds (wireless)', 95, 150, 1, 15], ['Phone Case', 18, 35, 1, 30]],
         'Appliances' => [['Binatone Fan 16"', 320, 430, 1, 6], ['Electric Kettle 1.7L', 140, 199, 1, 8], ['Microwave 20L', 850, 1100, 1, 4]],
     ],
+    // Beads: [name, buy, sell, taxable, reorder, unit, field values, variant label, parent name]
+    'beads' => [
+        'Loose beads' => [
+            ['Krobo Beads', 18, 30, 1, 10, 'strand', ['bead_type' => 'Krobo', 'length' => '1 yard']],
+            ['Krobo Beads — Red / 6mm', 18, 30, 1, 6, 'strand', ['bead_type' => 'Krobo', 'colour' => 'Red', 'bead_size' => '6mm'], 'Red / 6mm', 'Krobo Beads'],
+            ['Krobo Beads — Red / 8mm', 20, 34, 1, 6, 'strand', ['bead_type' => 'Krobo', 'colour' => 'Red', 'bead_size' => '8mm'], 'Red / 8mm', 'Krobo Beads'],
+            ['Krobo Beads — Blue / 6mm', 18, 30, 1, 6, 'strand', ['bead_type' => 'Krobo', 'colour' => 'Blue', 'bead_size' => '6mm'], 'Blue / 6mm', 'Krobo Beads'],
+            ['Krobo Beads — Yellow / 8mm', 20, 34, 1, 6, 'strand', ['bead_type' => 'Krobo', 'colour' => 'Yellow', 'bead_size' => '8mm'], 'Yellow / 8mm', 'Krobo Beads'],
+            ['Glass Seed Beads', 8, 14, 1, 20, 'hank', ['bead_type' => 'Seed']],
+            ['Brass Beads', 45, 70, 1, 5, 'gross', ['bead_type' => 'Brass', 'colour' => 'Gold']],
+            ['Recycled Glass Beads', 22, 38, 1, 10, 'strand', ['bead_type' => 'Recycled glass', 'colour' => 'Multi']],
+        ],
+        'Waist beads' => [
+            ['Waist Beads — Multi', 10, 20, 1, 15, 'string', ['colour' => 'Multi']],
+            ['Waist Beads — Gold', 12, 25, 1, 15, 'string', ['colour' => 'Gold']],
+        ],
+        'Necklaces' => [
+            ['Krobo Necklace', 35, 65, 1, 6, 'pcs', ['bead_type' => 'Krobo']],
+            ['Brass Pendant Necklace', 40, 75, 1, 5, 'pcs', ['bead_type' => 'Brass']],
+        ],
+        'Bracelets' => [
+            ['Bead Bracelet', 8, 15, 1, 20, 'pair', ['colour' => 'Multi']],
+            ['Wooden Bead Bracelet', 6, 12, 1, 20, 'pcs', ['bead_type' => 'Wooden']],
+            ['Bead Earrings', 7, 14, 1, 20, 'pair', []],
+        ],
+        'Supplies' => [
+            ['Bead Thread', 3, 6, 1, 30, 'roll', []],
+            ['Elastic Cord', 4, 8, 1, 30, 'roll', []],
+            ['Clasps', 5, 10, 1, 20, 'pack', []],
+        ],
+    ],
     'agro' => [
         'Seeds' => [['Hybrid Maize Seed 2kg', 85, 115, 0, 20], ['Tomato Seed (Pectomech)', 45, 65, 0, 15], ['Pepper Seed (Legon 18)', 40, 58, 0, 15]],
         'Fertilizer' => [['NPK 15-15-15 (50kg)', 380, 460, 0, 10], ['Urea (50kg)', 360, 435, 0, 10], ['Foliar Fertilizer 1L', 55, 78, 0, 15]],
@@ -96,6 +127,10 @@ $shops = [
         'shop_name' => 'Koforidua Agro Supplies', 'owner_name' => 'Gifty Ampofo', 'city' => 'Koforidua', 'region' => 'Eastern',
         'branch_name' => 'Koforidua Agro Supplies — Koforidua', 'phone' => '233342888200'], 'branches' => [
         ['Koforidua', 'Eastern', 'Jackson Park, Koforidua'], ['Nkawkaw', 'Eastern', 'Lorry Station, Nkawkaw'], ['Suhum', 'Eastern', 'Accra-Kumasi Rd, Suhum']]],
+    ['slug' => 'krobo-beads-house', 'plan' => 2, 'catalogue' => 'beads', 'branch_wh' => true, 'create' => [
+        'shop_name' => 'Krobo Beads House', 'owner_name' => 'Akweley Tetteh', 'city' => 'Odumase Krobo', 'region' => 'Eastern',
+        'branch_name' => 'Krobo Beads House — Odumase', 'phone' => '233342999300', 'business_type' => 'beads_crafts'], 'branches' => [
+        ['Odumase Krobo', 'Eastern', 'Bead Market, Odumase Krobo'], ['Accra (Makola)', 'Greater Accra', 'Makola Market, Accra'], ['Kumasi (Kejetia)', 'Ashanti', 'Kejetia Market, Kumasi']]],
 ];
 
 $firstNames = ['Akua', 'Kwabena', 'Adwoa', 'Yaw', 'Esi', 'Kofi', 'Ama', 'Kwaku', 'Afua', 'Kojo', 'Abena', 'Fiifi', 'Akosua', 'Nana', 'Selorm', 'Mawuli', 'Zainab', 'Issah', 'Comfort', 'Ebo'];
@@ -444,12 +479,17 @@ foreach ($shops as $si => $cfg) {
         foreach ($catalogues[$cfg['catalogue']] as $cat => $items) {
             $catId = (int) (DB::value('SELECT id FROM categories WHERE shop_id = :s AND name = :n', ['s' => $sid, 'n' => $cat])
                 ?? DB::insert('categories', ['shop_id' => $sid, 'name' => $cat, 'sort_order' => ++$order]));
-            foreach ($items as [$name, $buy, $sell, $taxable, $reorder]) {
+            $byName = [];
+            foreach ($items as $item) {
+                [$name, $buy, $sell, $taxable, $reorder] = $item;
+                $parentId = isset($item[8]) ? ($byName[$item[8]] ?? null) : null;
                 $code = $prefix . '-' . str_pad((string) $sku++, 4, '0', STR_PAD_LEFT);
                 $created = $now->modify('-60 days')->format('Y-m-d H:i:s');
-                $pid = DB::insert('products', ['shop_id' => $sid, 'sku' => $code, 'barcode' => $code, 'name' => $name, 'category_id' => $catId, 'unit' => 'pcs',
+                $pid = DB::insert('products', ['shop_id' => $sid, 'sku' => $code, 'barcode' => $code, 'name' => $name, 'category_id' => $catId, 'unit' => $item[5] ?? 'pcs',
+                    'attributes' => !empty($item[6]) ? json_encode($item[6]) : null, 'parent_id' => $parentId, 'variant_label' => $item[7] ?? null,
                     'buy_price' => number_format($buy, 2, '.', ''), 'sell_price' => number_format($sell, 2, '.', ''), 'tax_class_id' => $taxable ? $std : $exempt,
                     'status' => 'active', 'default_reorder_level' => $reorder, 'catalog_version' => 1, 'created_by' => $ownerId, 'created_at' => $created]);
+                $byName[$name] = $pid;
                 DB::insert('price_history', ['shop_id' => $sid, 'product_id' => $pid, 'new_buy' => $buy, 'new_sell' => $sell, 'source' => 'system',
                     'reason' => 'Initial price (demo)', 'changed_by' => $ownerId, 'changed_at' => $created]);
                 foreach ($locations as $l) {

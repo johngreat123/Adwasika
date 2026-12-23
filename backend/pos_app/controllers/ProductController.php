@@ -85,7 +85,9 @@ final class ProductController extends Controller
     {
         $t = $this->tenant($req);
         $p = $t->findOrFail('products', $req->paramInt('id'), 'Product');
-        return $this->ok($this->redact($req, ProductService::present($t, $p, $this->ctx($req)->locationIds(), true)));
+        $out = ProductService::present($t, $p, $this->ctx($req)->locationIds(), true);
+        $out['variants'] = $p['parent_id'] === null ? ProductService::variantsOf($t, (int) $p['id']) : [];
+        return $this->ok($this->redact($req, $out));
     }
 
     public function store(Request $req): Response
@@ -114,6 +116,20 @@ final class ProductController extends Controller
         $in = $this->validate($req, $rules);
         $data = ProductService::update($this->ctx($req), $req->paramInt('id'), $in, $req->ifMatchVersion());
         return $this->ok($this->redact($req, $data), 'Product saved');
+    }
+
+    /** POST /products/{id}/variants { options: {field_key: [values]}, sell_price?, buy_price? } */
+    public function variants(Request $req): Response
+    {
+        $in = $this->validate($req, ['options' => 'required|array', 'sell_price' => 'nullable|money', 'buy_price' => 'nullable|money']);
+        $ctx = $this->ctx($req);
+        if ($in['buy_price'] !== null && !$ctx->can('cost.view')) {
+            throw new ForbiddenException('You cannot set the cost price.', 'COST_RESTRICTED');
+        }
+        $r = DB::transaction(static fn (): array => ProductService::createVariants($ctx, $req->paramInt('id'), $in['options'], $in['sell_price'], $in['buy_price']));
+        $r['created'] = $this->redact($req, $r['created']);
+        $n = count($r['created']);
+        return $this->ok($r, $n === 1 ? '1 variant added' : "$n variants added");
     }
 
     public function destroy(Request $req): Response

@@ -9,6 +9,7 @@ import { onLiveNotification, startLiveStream, stopLiveStream } from './lib/sse';
 
 const Login = lazy(() => import('./pages/Login'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Analytics = lazy(() => import('./pages/Analytics'));
 const Branches = lazy(() => import('./pages/Branches'));
 const Warehouses = lazy(() => import('./pages/Warehouses'));
 const Notifications = lazy(() => import('./pages/Notifications'));
@@ -101,6 +102,7 @@ export default function App() {
           <Route path="/stocktake" element={<Stocktake />} />
           <Route path="/audits" element={<Navigate to="/stocktake" replace />} />
           <Route path="/reports" element={<Reports />} />
+          <Route path="/analytics" element={<Analytics />} />
           <Route path="/controls" element={<Controls />} />
           <Route path="/audit-log" element={<AuditLog />} />
           <Route path="/settings/shop" element={<ShopSettings />} />

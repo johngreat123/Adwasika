@@ -13,7 +13,8 @@ final class SettingsController extends Controller
         return ['id' => (int) $s['id'], 'slug' => $s['slug'], 'name' => $s['name'], 'legal_name' => $s['legal_name'], 'sku_prefix' => $s['sku_prefix'],
             'email' => $s['email'], 'phone' => $s['phone'], 'address' => $s['address'], 'city' => $s['city'], 'region' => $s['region'], 'tin' => $s['tin'],
             'logo_url' => $s['logo_path'], 'brand_color' => $s['brand_color'], 'receipt_header' => $s['receipt_header'], 'receipt_footer' => $s['receipt_footer'],
-            'currency' => $s['currency'], 'timezone' => $s['timezone'], 'status' => $s['status'], 'row_version' => (int) $s['row_version']];
+            'currency' => $s['currency'], 'timezone' => $s['timezone'], 'status' => $s['status'], 'row_version' => (int) $s['row_version'],
+            'business_type' => $s['business_type'] ?? 'general'];
     }
 
     public function shop(Request $req): Response
@@ -157,6 +158,9 @@ final class SettingsController extends Controller
         }
         if ($key === 'pin_policy') {
             return PinResetService::cleanPolicy($value);
+        }
+        if ($key === 'catalog') {
+            return CatalogSetup::clean($value);
         }
         if (is_array($def)) {
             if (!is_array($value)) {

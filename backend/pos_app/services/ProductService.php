@@ -12,7 +12,7 @@ final class ProductService
     public const FIELDS = [
         'name'                  => 'string|min:2|max:150',
         'category_id'           => 'nullable|id',
-        'unit'                  => 'string|max:16|in:pcs,kg,g,l,ml,carton,pack,box,bag,dozen,crate,bottle,tin,sachet,roll,pair,set,m',
+        'unit'                  => 'string|min:1|max:16',          // standard or shop-added unit (CatalogSetup::assertUnit)
         'is_weighed'            => 'boolean',
         'plu_code'              => 'nullable|string|max:8|regex:/^\d{1,8}$/',
         'buy_price'             => 'money',
@@ -22,6 +22,7 @@ final class ProductService
         'status'                => 'string|in:active,inactive',
         'allow_discount'        => 'boolean',
         'default_reorder_level' => 'qty',
+        'attributes'            => 'array',                       // the shop's own product fields
     ];
 
     public static function bumpCatalog(TenantRepository $t): int
@@ -47,6 +48,9 @@ final class ProductService
             'sell_price'            => Money::toPesewas((string) $p['sell_price']),
             'tax_class_id'          => (int) $p['tax_class_id'],
             'description'           => $p['description'],
+            'attributes'            => self::decodeAttributes($p['attributes'] ?? null),
+            'parent_id'             => isset($p['parent_id']) ? (int) $p['parent_id'] : null,
+            'variant_label'         => $p['variant_label'] ?? null,
             'status'                => $p['status'],
             'allow_discount'        => (bool) $p['allow_discount'],
             'default_reorder_level' => Money::milliToQty(Money::qtyToMilli((string) $p['default_reorder_level'])),
@@ -79,6 +83,28 @@ final class ProductService
                          ORDER BY FIELD(l.type,'main_warehouse','branch','branch_warehouse'), l.name", $params));
         }
         return $out;
+    }
+
+    public static function decodeAttributes(mixed $raw): ?array
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        $a = is_array($raw) ? $raw : json_decode((string) $raw, true);
+        return is_array($a) && $a !== [] ? $a : null;
+    }
+
+    /** Unit and product-field checks shared by create, update and import. */
+    private static function assertShopFields(int $shopId, array &$in): void
+    {
+        if (isset($in['unit'])) {
+            $in['unit'] = strtolower(trim((string) $in['unit']));
+            CatalogSetup::assertUnit($shopId, $in['unit']);
+        }
+        if (array_key_exists('attributes', $in)) {
+            $a = CatalogSetup::cleanAttributes($shopId, $in['attributes']);
+            $in['attributes'] = $a === null ? null : Json::encode($a);
+        }
     }
 
     public static function stockStatus(int $qtyMilli, int $reorderMilli): string
@@ -121,6 +147,7 @@ final class ProductService
     {
         $t = $ctx->tenant();
         self::assertRefs($t, $in);
+        self::assertShopFields($ctx->shopId, $in);
         if ($in['barcode'] !== null && !$ctx->can('barcode.change')) {
             throw new ForbiddenException('Only owners and shop admins can set a custom barcode. Leave it empty to use the SKU.', 'BARCODE_RESTRICTED');
         }
@@ -136,6 +163,7 @@ final class ProductService
                 'unit' => $in['unit'] ?? 'pcs', 'is_weighed' => !empty($in['is_weighed']) ? 1 : 0, 'plu_code' => $in['plu_code'],
                 'buy_price' => $in['buy_price'] ?? '0.00', 'sell_price' => $in['sell_price'], 'tax_class_id' => $taxClass,
                 'description' => $in['description'], 'status' => $in['status'] ?? 'active',
+                'attributes' => $in['attributes'] ?? null, 'parent_id' => $in['parent_id'] ?? null, 'variant_label' => $in['variant_label'] ?? null,
                 'allow_discount' => ($in['allow_discount'] ?? true) ? 1 : 0, 'default_reorder_level' => $in['default_reorder_level'] ?? '0.000',
                 'catalog_version' => $version, 'created_by' => $ctx->userId, 'updated_by' => $ctx->userId,
             ]));
@@ -163,6 +191,7 @@ final class ProductService
         $t = $ctx->tenant();
         $p = $t->findOrFail('products', $id, 'Product');
         self::assertRefs($t, $in);
+        self::assertShopFields($ctx->shopId, $in);
         $priceKeys = ['buy_price', 'sell_price'];
         $touchesPrice = array_intersect_key($in, array_flip($priceKeys)) !== [];
         $touchesOther = array_diff_key($in, array_flip(array_merge($priceKeys, ['reason']))) !== [];
@@ -190,7 +219,7 @@ final class ProductService
                     unset($data[$k]);
                 }
             }
-            $catalogKeys = ['name', 'sell_price', 'tax_class_id', 'status', 'category_id', 'unit', 'is_weighed', 'plu_code', 'allow_discount', 'description'];
+            $catalogKeys = ['name', 'sell_price', 'tax_class_id', 'status', 'category_id', 'unit', 'is_weighed', 'plu_code', 'allow_discount', 'description', 'attributes'];
             if (array_intersect_key($data, array_flip($catalogKeys)) !== []) {
                 $data['catalog_version'] = self::bumpCatalog($t);
             }
@@ -225,6 +254,91 @@ final class ProductService
             AuditService::log($ctx, 'product.barcode_changed', 'product', $id, ['barcode' => $p['barcode']], ['barcode' => $barcode], $reason);
             return self::present($t, $t->findOrFail('products', $id), $ctx->locationIds(), true);
         });
+    }
+
+    /**
+     * Makes variants of a product from the shop's product fields: e.g. {"colour":["Red","Blue"],
+     * "bead_size":["6mm","8mm"]} → 4 products "Krobo beads — Red / 6mm" ... Each is a full product
+     * with its own SKU, barcode and stock, so selling, transfers and stock counts need nothing new.
+     * Combinations that already exist are skipped, so running it again only adds what is missing.
+     *
+     * @param array<string, list<string>> $options
+     * @return array{created: list<array>, skipped: list<string>}
+     */
+    public static function createVariants(AuthContext $ctx, int $parentId, array $options, ?string $sellPrice, ?string $buyPrice): array
+    {
+        $t = $ctx->tenant();
+        $parent = $t->findOrFail('products', $parentId, 'Product');
+        if ($parent['parent_id'] !== null) {
+            throw new ConflictException('This product is itself a variant. Add variants to its main product instead.', 'VARIANT_OF_VARIANT');
+        }
+        $fields = [];
+        foreach (CatalogSetup::config($ctx->shopId)['fields'] as $f) {
+            $fields[$f['key']] = $f;
+        }
+        $axes = [];
+        foreach ($options as $key => $values) {
+            if (!isset($fields[$key])) {
+                throw ValidationException::field('options', "\"$key\" is not one of this shop's product fields. Add it in Settings → Products.");
+            }
+            $vals = array_values(array_unique(array_filter(array_map(static fn ($v): string => trim((string) $v), (array) $values), static fn (string $v): bool => $v !== '')));
+            if ($vals === []) {
+                continue;
+            }
+            foreach ($vals as $v) {
+                CatalogSetup::cleanAttributes($ctx->shopId, [$key => $v]);   // same checks as a single product
+            }
+            $axes[$key] = $vals;
+        }
+        if ($axes === []) {
+            throw ValidationException::field('options', 'Choose at least one value to make variants from.');
+        }
+        // Cartesian product of the chosen values, in the shop's field order.
+        $combos = [[]];
+        foreach ($axes as $key => $vals) {
+            $next = [];
+            foreach ($combos as $c) {
+                foreach ($vals as $v) {
+                    $next[] = $c + [$key => $v];
+                }
+            }
+            $combos = $next;
+        }
+        if (count($combos) > 100) {
+            throw ValidationException::field('options', 'That makes ' . count($combos) . ' variants; up to 100 at a time.');
+        }
+        $existing = array_flip(array_map('strval', $t->column('SELECT variant_label FROM products WHERE shop_id = :shop_id AND parent_id = :p AND deleted_at IS NULL', ['p' => $parentId])));
+        $base = self::decodeAttributes($parent['attributes']) ?? [];
+        $created = [];
+        $skipped = [];
+        foreach ($combos as $choice) {
+            $label = CatalogSetup::variantLabel($choice);
+            if (isset($existing[$label])) {
+                $skipped[] = $label;
+                continue;
+            }
+            $created[] = self::create($ctx, [
+                'name' => mb_substr($parent['name'] . ' — ' . $label, 0, 150), 'category_id' => $parent['category_id'] !== null ? (int) $parent['category_id'] : null,
+                'unit' => $parent['unit'], 'is_weighed' => (bool) $parent['is_weighed'], 'plu_code' => null, 'barcode' => null, 'sku' => null,
+                'buy_price' => $buyPrice ?? (string) $parent['buy_price'], 'sell_price' => $sellPrice ?? (string) $parent['sell_price'],
+                'tax_class_id' => (int) $parent['tax_class_id'], 'description' => $parent['description'], 'status' => 'active',
+                'allow_discount' => (bool) $parent['allow_discount'], 'default_reorder_level' => (string) $parent['default_reorder_level'],
+                'attributes' => array_merge($base, $choice), 'parent_id' => $parentId, 'variant_label' => $label,
+            ], 'manual');
+        }
+        return ['created' => $created, 'skipped' => $skipped];
+    }
+
+    /** Variants of a product, for its detail page. */
+    public static function variantsOf(TenantRepository $t, int $parentId): array
+    {
+        return array_map(static fn (array $r): array => [
+            'id' => (int) $r['id'], 'sku' => $r['sku'], 'barcode' => $r['barcode'], 'name' => $r['name'], 'variant_label' => $r['variant_label'],
+            'sell_price' => Money::toPesewas((string) $r['sell_price']), 'status' => $r['status'],
+            'stock' => Money::milliToQty(Money::qtyToMilli((string) ($r['qty'] ?? '0'))),
+        ], $t->all('SELECT p.id, p.sku, p.barcode, p.name, p.variant_label, p.sell_price, p.status,
+                           (SELECT COALESCE(SUM(ps.qty), 0) FROM product_stock ps WHERE ps.shop_id = p.shop_id AND ps.product_id = p.id) qty
+                      FROM products p WHERE p.shop_id = :shop_id AND p.parent_id = :p AND p.deleted_at IS NULL ORDER BY p.variant_label', ['p' => $parentId]));
     }
 
     public static function delete(AuthContext $ctx, int $id): void

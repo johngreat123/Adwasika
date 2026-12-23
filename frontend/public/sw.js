@@ -4,9 +4,10 @@
  *    (/.vite/manifest.json), so lazy-loaded screens (POS, receipts) also work offline.
  *  - Navigations: network first (fresh deploys win), cached index.html when offline.
  *  - /assets/*: cache first (file names are content-hashed, so they never go stale).
- *  - /api/*: never cached here. The till keeps its own catalogue and sales outbox in IndexedDB.
+ *  - /api/*: never cached here. The till keeps its own catalogue and sales outbox in IndexedDB,
+ *    and back-office reads are saved per shop+user by src/lib/pagecache.js.
  */
-const VERSION = 'saas-pos-v3';
+const VERSION = 'saas-pos-v4';
 const SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest', '/print/a4-invoice.css', '/print/labels.css', '/print/receipt.css'];
 
 self.addEventListener('install', (event) => {

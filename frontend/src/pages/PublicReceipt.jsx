@@ -93,7 +93,7 @@ function VerifyForm() {
         <h1 className="text-xl font-bold text-gray-900">Verify a receipt</h1>
         <p className="mt-1 text-sm text-gray-600">Type the details printed on the receipt. The verify code is at the bottom.</p>
         <form onSubmit={check} className="mt-5 space-y-4">
-          <Input label="Shop ID" placeholder="e.g. melcom-demo" value={f.shop} onChange={set('shop')} autoCapitalize="none" />
+          <Input label="Shop ID" placeholder="Your shop ID" value={f.shop} onChange={set('shop')} autoCapitalize="none" />
           <Input label="Receipt number" placeholder="e.g. ACC-20261222-0001" value={f.no} onChange={set('no')} />
           <Input label="Verify code (optional)" placeholder="e.g. 7K3Q-92XD" value={f.code} onChange={set('code')} hint="Without the code we can only confirm the receipt number exists." />
           {error && <Alert>{error}</Alert>}

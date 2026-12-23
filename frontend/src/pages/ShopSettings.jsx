@@ -5,7 +5,8 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useAuth, usePermission } from '../stores/auth';
 import { dateTime } from '../lib/money';
-import { Checkbox, FormModal, Select, Table, Tabs, Textarea, toast, useApi } from '../components/kit';
+import { Checkbox, ConfirmModal, FormModal, Select, Table, Tabs, Textarea, copyText, toast, useApi } from '../components/kit';
+import { powerQueryFile, saveText } from '../lib/powerbi';
 import { Alert, Badge, Button, Card, Input, PageHeader, Spinner } from '../components/ui';
 import { withStepUp } from '../components/StepUp';
 import Icon from '../components/Icon';
@@ -305,18 +306,223 @@ function ExportTab() {
   );
 }
 
+/* Any kind of shop: business type, own units, own product fields. */
+const FIELD_TYPE_LABELS = { text: 'Text', number: 'Number', select: 'Pick from a list' };
+
+function ProductsSetupTab() {
+  const canEdit = usePermission('settings.manage');
+  const setup = useApi(() => api.get('/v1/catalog-setup'), []);
+  const [units, setUnits] = useState(null);
+  const [fields, setFields] = useState(null);
+  const [type, setType] = useState('general');
+  const [newUnit, setNewUnit] = useState('');
+  const [busy, setBusy] = useState('');
+  useEffect(() => {
+    if (!setup.data) return;
+    setUnits([...setup.data.units]);
+    setFields(setup.data.fields.map((f) => ({ ...f, optionsText: f.options.join(', ') })));
+    setType(setup.data.business_type);
+  }, [setup.data]);
+  if (setup.error) return <Alert>{setup.error}</Alert>;
+  if (!units || !fields) return <Spinner className="h-6 w-6 text-brand" />;
+  const d = setup.data;
+  const current = d.types.find((t) => t.key === d.business_type);
+  const chosen = d.types.find((t) => t.key === type);
+  const dis = !canEdit;
+
+  const refreshProfile = () => { const a = useAuth.getState(); if (a.loadMe) a.loadMe().catch(() => {}); };
+  const applyType = async () => {
+    setBusy('t');
+    try { await api.post('/v1/catalog-setup/business-type', { business_type: type }); toast.ok('Business type saved'); setup.reload(); refreshProfile(); } catch (e) { toast.error(e.message); } finally { setBusy(''); }
+  };
+  const addUnit = () => {
+    const u = newUnit.trim().toLowerCase();
+    if (!u || units.includes(u) || d.standard_units.includes(u)) { setNewUnit(''); return; }
+    setUnits([...units, u]); setNewUnit('');
+  };
+  const setField = (i, k, val) => setFields(fields.map((f, j) => (j === i ? { ...f, [k]: val } : f)));
+  const saveCatalog = async () => {
+    setBusy('c');
+    try {
+      const clean = fields.filter((f) => f.label.trim()).map((f) => ({
+        key: f.key || undefined, label: f.label.trim(), type: f.type, on_receipt: Boolean(f.on_receipt),
+        options: f.type === 'select' ? f.optionsText.split(',').map((o) => o.trim()).filter(Boolean) : [],
+      }));
+      await api.patch('/v1/settings', { settings: { catalog: { units, fields: clean } } });
+      toast.ok('Units and product fields saved'); setup.reload(); refreshProfile();
+    } catch (e) { toast.error(e.message); } finally { setBusy(''); }
+  };
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Section title="What you sell" text="Picking a type adds its usual units, product fields and categories. Nothing you already have is removed, so you can switch at any time."
+        canEdit={canEdit && type !== d.business_type} onSave={applyType} busy={busy === 't'}>
+        <Select label="Business type" value={type} onChange={(e) => setType(e.target.value)} disabled={dis}>
+          {d.types.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+        </Select>
+        <p className="text-sm text-gray-600">Now: <b>{current ? current.label : d.business_type}</b></p>
+        {chosen && chosen.key !== d.business_type && (
+          <div className="rounded-lg bg-brand-50 p-3 text-sm text-gray-700">
+            <p><b>Adds categories:</b> {chosen.categories.join(', ')}</p>
+            {chosen.units.length > 0 && <p><b>Adds units:</b> {chosen.units.join(', ')}</p>}
+            {chosen.fields.length > 0 && <p><b>Adds product fields:</b> {chosen.fields.map((f) => f.label).join(', ')}</p>}
+          </div>
+        )}
+      </Section>
+
+      <Section title="Units you sell in" text="Every shop has the standard units. Add your own, for example strand, yard, gross or plate.">
+        <div className="flex flex-wrap gap-1.5">
+          {d.standard_units.map((u) => <Badge key={u} tone="gray">{u}</Badge>)}
+          {units.map((u) => (
+            <span key={u} className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-700 ring-1 ring-brand-200">
+              {u}
+              {canEdit && <button type="button" aria-label={`Remove ${u}`} className="text-brand-700 hover:text-red-600" onClick={() => setUnits(units.filter((x) => x !== u))}>×</button>}
+            </span>
+          ))}
+        </div>
+        {canEdit && (
+          <div className="flex items-end gap-2">
+            <Input label="New unit" value={newUnit} maxLength={16} placeholder="e.g. strand" onChange={(e) => setNewUnit(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addUnit(); } }} />
+            <Button variant="outline" onClick={addUnit}>Add</Button>
+          </div>
+        )}
+      </Section>
+
+      <div className="lg:col-span-2">
+        <Section title="Your product fields" text="Extra details you record on each product, such as bead size, colour, strength or expiry date. List fields can also be used to make variants (for example every colour in every size)."
+          canEdit={canEdit} onSave={saveCatalog} busy={busy === 'c'}>
+          {fields.length === 0 && <p className="text-sm text-gray-500">No extra fields yet.</p>}
+          {fields.map((f, i) => (
+            <div key={f.key || `new${i}`} className="grid items-end gap-2 rounded-lg border border-gray-200 p-3 sm:grid-cols-12">
+              <div className="sm:col-span-3"><Input label="Field name" value={f.label} maxLength={40} onChange={(e) => setField(i, 'label', e.target.value)} disabled={dis} /></div>
+              <div className="sm:col-span-2">
+                <Select label="Type" value={f.type} onChange={(e) => setField(i, 'type', e.target.value)} disabled={dis}>
+                  {Object.entries(FIELD_TYPE_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </Select>
+              </div>
+              <div className="sm:col-span-4">
+                {f.type === 'select'
+                  ? <Input label="Choices (comma separated)" value={f.optionsText} onChange={(e) => setField(i, 'optionsText', e.target.value)} disabled={dis} placeholder="Red, Blue, Gold" />
+                  : <p className="pb-2 text-xs text-gray-500">{f.type === 'number' ? 'Numbers only' : 'Any text'}</p>}
+              </div>
+              <div className="sm:col-span-2 pb-2"><Checkbox label="On receipt" checked={Boolean(f.on_receipt)} onChange={(e) => setField(i, 'on_receipt', e.target.checked)} disabled={dis} /></div>
+              <div className="sm:col-span-1 pb-1 text-right">
+                {canEdit && <Button size="sm" variant="ghost" aria-label={`Remove ${f.label || 'field'}`} onClick={() => setFields(fields.filter((_, j) => j !== i))}>Remove</Button>}
+              </div>
+            </div>
+          ))}
+          {canEdit && fields.length < 15 && (
+            <Button variant="outline" onClick={() => setFields([...fields, { key: '', label: '', type: 'text', optionsText: '', options: [], on_receipt: false }])}>Add a field</Button>
+          )}
+        </Section>
+      </div>
+    </div>
+  );
+}
+
+
+const SCOPES = [
+  ['analytics', 'Analytics (Power BI / Excel)', 'Every report read-only: sales, stock, profit, P&L, tax'],
+  ['reports', 'Sales & stock reports', 'Sales and stock reports only'],
+  ['sales', 'Sales', 'Sales list and sales reports'],
+  ['stock', 'Stock', 'Stock levels per location'],
+  ['catalog', 'Catalogue', 'Products, categories, locations, suppliers'],
+  ['customers', 'Customers', 'Customer list'],
+];
+
+function ApiKeysTab() {
+  const me = useAuth((st) => st.me);
+  const can = usePermission('apikey.manage');
+  const hasApi = Boolean(me && me.features && me.features.api_access);
+  const list = useApi(() => (can && hasApi ? api.get('/v1/api-keys') : Promise.resolve({ data: [] })), [can, hasApi]);
+  const [form, setForm] = useState(null);
+  const [created, setCreated] = useState(null);
+  const [revoke, setRevoke] = useState(null);
+  if (!can) return <Alert>Only the shop owner can manage API keys.</Alert>;
+  if (!hasApi) return <Alert tone="gold">API keys (Power BI, Excel and other apps) come with the Enterprise plan. You can still download any report as CSV from Reports or Analytics.</Alert>;
+  const submit = async () => {
+    const body = { name: form.name, scopes: form.scopes, expires_at: form.expires_at || null,
+      ip_allowlist: form.ips.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean) };
+    const r = await withStepUp(() => api.post('/v1/api-keys', body));
+    setForm(null);
+    setCreated(r.data);
+    list.reload();
+  };
+  return (
+    <div className="space-y-4">
+      <Card className="p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="max-w-2xl">
+            <h2 className="font-semibold text-gray-900">API keys</h2>
+            <p className="mt-1 text-sm text-gray-500">Read-only keys for Power BI, Excel Power Query and your own apps. A key can only read this shop's data, can never change anything, and can be limited to certain IP addresses. It is shown once — store it somewhere safe.</p>
+          </div>
+          <Button onClick={() => setForm({ name: 'Power BI', scopes: ['analytics'], expires_at: '', ips: '' })}><Icon name="plus" className="h-4 w-4" /> New key</Button>
+        </div>
+      </Card>
+      <Table loading={list.loading} error={list.error} rows={list.data} empty="No API keys yet."
+        columns={[
+          { key: 'name', label: 'Name', render: (k) => <><p className="font-medium">{k.name}</p><p className="font-mono text-xs text-gray-500">{k.prefix}</p></> },
+          { key: 'scopes', label: 'Access', render: (k) => <div className="flex flex-wrap gap-1">{k.scopes.map((x) => <Badge key={x} tone="blue">{x}</Badge>)}</div> },
+          { key: 'last_used_at', label: 'Last used', render: (k) => (k.last_used_at ? dateTime(k.last_used_at) : 'Never') },
+          { key: 'expires_at', label: 'Expires', render: (k) => (k.expires_at ? dateTime(k.expires_at) : 'Never') },
+          { key: 'status', label: 'Status', render: (k) => <Badge tone={k.status === 'active' ? 'green' : 'gray'}>{k.status}</Badge> },
+          { key: 'a', label: '', render: (k) => (k.status === 'active' ? <Button size="sm" variant="ghost" className="text-red-600" onClick={() => setRevoke(k)}>Revoke</Button> : null) },
+        ]} />
+      <FormModal open={Boolean(form)} title="New API key" submitLabel="Create key" onClose={() => setForm(null)} onSubmit={submit}>
+        {form && (
+          <div className="space-y-3">
+            <Input label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+            <fieldset>
+              <legend className="mb-1 text-sm font-medium text-gray-700">What it can read</legend>
+              <div className="space-y-1.5">
+                {SCOPES.map(([k, label, hint]) => (
+                  <Checkbox key={k} label={label} hint={hint} checked={form.scopes.includes(k)}
+                    onChange={(e) => setForm({ ...form, scopes: e.target.checked ? [...form.scopes, k] : form.scopes.filter((x) => x !== k) })} />
+                ))}
+              </div>
+            </fieldset>
+            <Input label="Expires on (optional)" type="date" value={form.expires_at} onChange={(e) => setForm({ ...form, expires_at: e.target.value })} />
+            <Input label="Only from these IP addresses (optional)" hint="Comma separated, e.g. 41.66.12.7, 154.160.0.0/16" value={form.ips} onChange={(e) => setForm({ ...form, ips: e.target.value })} />
+          </div>
+        )}
+      </FormModal>
+      {created && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-lg space-y-4 rounded-xl bg-white p-6 shadow-xl">
+            <h2 className="text-lg font-bold">Copy your new key</h2>
+            <Alert tone="gold">This is the only time the key is shown. Anyone with it can read the data it allows.</Alert>
+            <p className="break-all rounded-lg bg-gray-50 p-3 font-mono text-sm">{created.token}</p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" onClick={() => saveText('saas-pos-powerbi.pq', powerQueryFile({ shopName: me.shop.name, token: created.token }))}><Icon name="download" className="h-4 w-4" /> Power BI file with this key</Button>
+              <Button variant="outline" onClick={() => copyText(created.token).then(() => toast.ok('Key copied'))}><Icon name="copy" className="h-4 w-4" /> Copy</Button>
+              <Button onClick={() => setCreated(null)}>Done</Button>
+            </div>
+          </div>
+        </div>
+      )}
+      <ConfirmModal open={Boolean(revoke)} danger title="Revoke this key?" confirmLabel="Revoke"
+        message={revoke ? `${revoke.name} will stop working at once. Power BI refreshes that use it will fail.` : ''}
+        onClose={() => setRevoke(null)}
+        onConfirm={async () => { await withStepUp(() => api.del(`/v1/api-keys/${revoke.id}`)); toast.ok('Key revoked'); setRevoke(null); list.reload(); }} />
+    </div>
+  );
+}
+
 export default function ShopSettings() {
   const [sp, setSp] = useSearchParams();
   const tab = sp.get('tab') || 'business';
   return (
     <>
       <PageHeader title="Shop settings" subtitle="Business details, receipts, loyalty, SMS, tax and data" />
-      <Tabs tabs={[{ value: 'business', label: 'Business' }, { value: 'options', label: 'Receipts, loyalty & rules' }, { value: 'tax', label: 'Tax' }, { value: 'export', label: 'Data export' }]}
+      <Tabs tabs={[{ value: 'business', label: 'Business' }, { value: 'products', label: 'Products & units' }, { value: 'options', label: 'Receipts, loyalty & rules' }, { value: 'tax', label: 'Tax' }, { value: 'export', label: 'Data export' }, { value: 'api', label: 'API keys & Power BI' }]}
         value={tab} onChange={(t) => setSp({ tab: t })} />
       {tab === 'business' && <BusinessTab />}
+      {tab === 'products' && <ProductsSetupTab />}
       {tab === 'options' && <OptionsTab />}
       {tab === 'tax' && <TaxTab />}
       {tab === 'export' && <ExportTab />}
+      {tab === 'api' && <ApiKeysTab />}
     </>
   );
 }

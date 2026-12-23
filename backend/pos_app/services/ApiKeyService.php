@@ -16,6 +16,8 @@ final class ApiKeyService
         'sales'     => ['report.sales'],
         'customers' => ['customer.view'],
         'reports'   => ['report.sales', 'report.stock'],
+        // Power BI / Excel Power Query feed: every report read-only, incl. profit, P&L and tax.
+        'analytics' => ['report.sales', 'report.stock', 'report.profit', 'report.financial', 'report.tax'],
     ];
 
     public const MAX_ACTIVE_KEYS = 20;

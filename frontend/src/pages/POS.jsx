@@ -499,7 +499,7 @@ export default function POS() {
                   autoFocus
                   value={entry}
                   onChange={(e) => { setEntry(e.target.value); setScanError(null); }}
-                  placeholder="Scan barcode or type code / name — e.g. 3*MEL-0001"
+                  placeholder={`Scan barcode or type code / name — e.g. 3*${(useAuth.getState().me?.shop?.sku_prefix) || 'SKU'}-0001`}
                   className="h-12 w-full rounded-xl border border-gray-300 bg-gray-50 pl-11 pr-3 text-base focus:border-brand focus:bg-white focus:ring-2 focus:ring-brand-200"
                   aria-label="Product code"
                   disabled={blockedByShift}

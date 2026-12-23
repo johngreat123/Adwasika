@@ -3,7 +3,11 @@
 import { create } from 'zustand';
 import { api, session, refresh, ApiError } from '../lib/api';
 import { deviceInfo, resetDevice } from '../lib/device';
-import { cache } from '../lib/offline';
+import { cache, setActiveShop } from '../lib/offline';
+import { getTill } from '../lib/till';
+import { clearPageScope, setPageScope } from '../lib/pagecache';
+
+const pageScope = (me) => (me && me.shop && me.user ? `${me.shop.slug}:${me.user.id}` : null);
 import { saveUnlockVerifier, clearUnlockVerifier } from '../lib/unlock';
 
 const SHOP_KEY = 'saas-pos.shop';
@@ -39,7 +43,7 @@ export const useAuth = create((set, get) => ({
     } catch (e) {
       // No network: open the till with the last known profile (sales queue until we reconnect).
       const cached = e instanceof ApiError && e.status !== 0 ? null : await cache.get('me').catch(() => null);
-      if (cached) set({ status: 'signed_in', me: cached, offlineSession: true });
+      if (cached) { await setPageScope(pageScope(cached)); set({ status: 'signed_in', me: cached, offlineSession: true }); setActiveShop(cached.shop && cached.shop.slug).catch(() => {}); }
       else set({ status: 'signed_out', me: null });
     }
   },
@@ -55,8 +59,10 @@ export const useAuth = create((set, get) => ({
 
   async loadMe() {
     const res = await api.get('/v1/auth/me');
+    await setPageScope(pageScope(res.data)); // before pages mount, so their first reads are saved
     set({ me: res.data, status: 'signed_in', endedReason: null, offlineSession: false });
     cache.set('me', res.data).catch(() => {});
+    setActiveShop(res.data.shop && res.data.shop.slug).catch(() => {});
     return res.data;
   },
 
@@ -105,6 +111,11 @@ export const useAuth = create((set, get) => ({
     }
     await session.clear();
     await cache.del('me').catch(() => {});
+    // A shared back-office computer must not show the next person which shop used it last.
+    // A registered till keeps its shop: it only ever serves that one shop.
+    if (!(await getTill())) { localStorage.removeItem(SHOP_KEY); set({ shopSlug: '' }); }
+    await setActiveShop(null).catch(() => {});
+    await clearPageScope();
     set({ status: 'signed_out', me: null });
   },
 
